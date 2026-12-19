@@ -13,7 +13,7 @@ export function settingsMenuTemplate(
         { role: 'about' },
         { type: 'separator' },
         {
-          label: /^zh(?:[-_]|$)/i.test(locale) ? '设置…' : 'Settings…',
+          label: /^zh(?:[-_]|$)/i.test(locale) ? '设置…' : /^ja(?:[-_]|$)/i.test(locale) ? '設定…' : 'Settings…',
           accelerator: 'Command+,',
           click: openSettings
         },

@@ -20,6 +20,11 @@ describe('macOS Settings command', () => {
     expect(submenu).toEqual(expect.arrayContaining([expect.objectContaining({ label: '设置…' })]))
   })
 
+  it('provides the Japanese label for a Japanese macOS locale', () => {
+    const submenu = settingsMenuTemplate('BotArk', vi.fn(), 'ja-JP')[0]?.submenu
+    expect(submenu).toEqual(expect.arrayContaining([expect.objectContaining({ label: '設定…' })]))
+  })
+
   it('opens once after the new or reloaded renderer is ready', () => {
     const send = vi.fn()
     const queue = createSettingsRequestQueue(send)

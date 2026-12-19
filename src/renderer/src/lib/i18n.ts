@@ -3,7 +3,7 @@ import { usePrefsStore, type Locale } from '@/store/prefsStore'
 import { ZH } from './i18n.zh'
 import { JA } from '@shared/i18n.ja'
 
-/** Lightweight i18n: English source strings are keys; zh-CN dictionary overrides. `{name}` placeholders. */
+/** Lightweight i18n: English source strings are keys; zh-CN/ja dictionaries override. `{name}` placeholders. */
 export function translate(locale: Locale, text: string, vars?: Record<string, string | number>): string {
   const out = locale === 'zh' ? (ZH[text] ?? text) : locale === 'ja' ? (JA[text] ?? text) : text
   return vars

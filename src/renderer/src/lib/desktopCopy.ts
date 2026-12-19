@@ -45,8 +45,8 @@ export function desktopNotice(value: string | null | undefined): string | null |
     if (!matched) continue
     const args: string[] = []
     slots.forEach((slot, i) => { args[slot] = matched[i + 1] ?? '' })
-    const out = en.replace(numericSlot, (part, i: string) => args[Number(i)] ?? part)
-    return noticeLocale === 'ja' ? (JA[out] ?? out) : out
+    const template = noticeLocale === 'ja' ? (JA[en] ?? en) : en
+    return template.replace(numericSlot, (part, i: string) => args[Number(i)] ?? part)
   }
   return value
 }

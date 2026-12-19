@@ -41,4 +41,30 @@ describe('desktop localization', () => {
     )
   })
 
+  it('translates static and parameterized notices into Japanese while preserving brand names and values', () => {
+    usePrefsStore.getState().setLocale('ja')
+    expect(desktopNotice('未找到 cloudflared，无法发布临时公网门户')).toBe(
+      'cloudflared が見つかりませんでした。一時ポータルは公開されませんでした。'
+    )
+    expect(desktopNotice('已送达，但没有收到回复')).toBe('配信されましたが、返信がありません')
+    expect(desktopNotice('已达 1 轮上限，待回复：@成员 A')).toBe('ラウンド上限 (1) に達しました。返信待ち: @成员 A')
+    expect(desktopNotice('成员 A 本轮未送达。')).toBe('成员 A にメッセージを配信できませんでした。')
+    expect(desktopNotice('MCP 服务「filesystem」正在启动中，请稍候')).toBe(
+      'MCP サーバー「filesystem」を起動中です。しばらくお待ちください。'
+    )
+    expect(desktopNotice("Error invoking remote method 'botark:workspace': Error: 无效的 MCP 服务 URL（Example）：url 必须为字符串")).toBe(
+      'MCP サーバー「Example」の URL が無効です: URL は文字列である必要があります。'
+    )
+    expect(desktopNotice('这个任意文本应保持不变')).toBe('这个任意文本应保持不变')
+  })
+
+  it('interpolates desktopCopy values after looking up the Japanese template', () => {
+    usePrefsStore.getState().setLocale('ja')
+    expect(desktopCopy('已同步 {0} 个 Bot 到左侧列表', 'Synced {0} bots to the sidebar.', [5])).toBe(
+      '5 個のボットをサイドバーに同期しました。'
+    )
+    expect(desktopCopy('第 {0}/{1} 轮', 'Turn {0}/{1}', [2, 4])).toBe('2/4 ターン目')
+    expect(desktopCopy('代码', 'Code')).toBe('コード')
+    expect(desktopCopy('未收到回复', 'No reply')).toBe('返信なし')
+  })
 })

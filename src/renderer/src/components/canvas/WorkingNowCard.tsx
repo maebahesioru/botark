@@ -53,7 +53,7 @@ export const WorkingNowCard = memo(function WorkingNowCard({ item, bot, room, on
             <p className="truncate text-[14px] leading-5 font-medium text-ink">{item.name}</p>
             {progress && (
               <span className="shrink-0 text-[11px] text-ink-muted tabular-nums">
-                {desktopCopy(`第 ${progress.current}/${progress.total} 轮`, `Turn ${progress.current}/${progress.total}`)}
+                {desktopCopy('第 {0}/{1} 轮', 'Turn {0}/{1}', [progress.current, progress.total])}
               </span>
             )}
           </div>

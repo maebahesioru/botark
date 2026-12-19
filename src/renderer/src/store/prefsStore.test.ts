@@ -6,6 +6,8 @@ describe('initial display language', () => {
     expect(resolveInitialLocale(['en-GB', 'zh-CN'])).toBe('en')
     expect(resolveInitialLocale(['zh-Hant-TW', 'en-US'])).toBe('zh')
     expect(resolveInitialLocale(['fr-CA', 'ZH_cn', 'en-US'])).toBe('zh')
+    expect(resolveInitialLocale(['ja-JP', 'en-US'])).toBe('ja')
+    expect(resolveInitialLocale(['fr-FR', 'JA_ja'])).toBe('ja')
   })
 
   it('falls back to English for unsupported or absent preferences', () => {
