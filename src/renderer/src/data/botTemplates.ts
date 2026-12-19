@@ -77,6 +77,6 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = [
 ]
 
 /** Template copy in the current UI language. */
-export function localizeTemplate(t: BotTemplate, locale: 'zh' | 'en'): BotTemplate {
+export function localizeTemplate(t: BotTemplate, locale: 'zh' | 'en' | 'ja'): BotTemplate {
   return locale === 'zh' && t.zh ? { ...t, ...t.zh } : t
 }

@@ -176,7 +176,7 @@ export const ArtifactCard = memo(function ArtifactCard({
             {artifact.authorName}
             {timestamp ? ` · ${timestamp}` : ''}
             {' · '}
-            {locale === 'zh' ? kindLabel.zh : kindLabel.en}
+            {desktopCopy(kindLabel.zh, kindLabel.en)}
           </p>
         </div>
       </div>

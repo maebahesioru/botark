@@ -189,7 +189,7 @@ export const NeedsYouCard = memo(function NeedsYouCard({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className={cn('inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium', meta.badgeClass)}>
-              {locale === 'zh' ? meta.zh : meta.en}
+              {desktopCopy(meta.zh, meta.en)}
             </span>
             {sourceName && <span className="min-w-0 truncate text-[11.5px] text-ink-muted">{sourceName}</span>}
             {timestamp && <span className="ml-auto shrink-0 text-[11px] text-ink-faint tabular-nums">{timestamp}</span>}

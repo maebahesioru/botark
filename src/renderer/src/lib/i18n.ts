@@ -1,10 +1,11 @@
 import { useCallback } from 'react'
 import { usePrefsStore, type Locale } from '@/store/prefsStore'
 import { ZH } from './i18n.zh'
+import { JA } from '@shared/i18n.ja'
 
 /** Lightweight i18n: English source strings are keys; zh-CN dictionary overrides. `{name}` placeholders. */
 export function translate(locale: Locale, text: string, vars?: Record<string, string | number>): string {
-  const out = locale === 'zh' ? (ZH[text] ?? text) : text
+  const out = locale === 'zh' ? (ZH[text] ?? text) : locale === 'ja' ? (JA[text] ?? text) : text
   return vars
     ? out.replace(/\{([^{}]+)\}/g, (placeholder, key: string) =>
         Object.hasOwn(vars, key) ? String(vars[key]) : placeholder
