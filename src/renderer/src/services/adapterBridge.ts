@@ -46,8 +46,7 @@ function handleEvent(platformId: PlatformId, event: AdapterEvent): void {
       if (!bot) return
       watchdog.touch(bot.id)
       const isRoomTurn = typeof message.conversationId === "string" && message.conversationId.startsWith("room-turn-")
-      const pendingTurn = Boolean(store.typing[bot.id]) ||
-        (store.messages[bot.id] ?? []).some((m) => m.role === "user" && (m.delivery === "sending" || m.delivery === "accepted"))
+      const pendingTurn = (store.messages[bot.id] ?? []).some((m) => m.role === "user" && (m.delivery === "sending" || m.delivery === "accepted"))
       store.receiveMessage({ ...message, conversationId: bot.id })
       if (!isRoomTurn && !pendingTurn && message.text.trim()) appendSpontaneousBotMessage(bot.id, message.text)
       break
