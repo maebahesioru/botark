@@ -2,6 +2,25 @@ import { desktopCopy } from '@/lib/desktopCopy'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, RotateCcw } from 'lucide-react'
 
+
+/** Turn framework minified errors into a readable, localized summary. */
+function localizeError(message: string): string {
+  const reactError = /Minified React error #(\d+)/i.exec(message)
+  if (reactError) {
+    if (reactError[1] === '185') {
+      return desktopCopy(
+        '界面更新陷入循环（React #185）。点击“重试”即可恢复。',
+        'The view got stuck updating in a loop (React #185). Press Retry to recover.'
+      )
+    }
+    return desktopCopy(
+      '界面渲染出错（React #' + reactError[1] + '）。点击“重试”即可恢复。',
+      'The view hit a rendering error (React #' + reactError[1] + '). Press Retry to recover.'
+    )
+  }
+  return message || desktopCopy('发生了意外错误，可一键恢复', 'Something went wrong. Try again or reload the window.')
+}
+
 interface ErrorBoundaryProps {
   children: ReactNode
   /** Short name of the surface (e.g. "对话区", "右侧面板") shown on fallback. */
@@ -52,7 +71,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             {this.props.surface ? desktopCopy("{0}渲染异常", "Couldn’t display {0}", [(this.props.surface)]) : desktopCopy("界面出现异常", "Something went wrong")}
           </p>
           <p className="truncate text-[12px] text-ink-muted">
-            {this.state.error.message || desktopCopy("发生了意外错误，可一键恢复", "Something went wrong. Try again or reload the window.")}
+            {localizeError(this.state.error.message)}
           </p>
         </div>
         <div className="flex items-center gap-2">

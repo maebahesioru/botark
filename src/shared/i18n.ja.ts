@@ -2430,4 +2430,6 @@ export const JA: Record<string, string> = {
   "tools": "個のツール",
   "Organize bots into sidebar sections. Local to this workspace.": "ボットをサイドバーのセクションに整理します。このワークスペース内だけに適用されます。",
   "Section name for {name}": "セクション名：{name}",
+  "The view got stuck updating in a loop (React #185). Press Retry to recover.": "画面の更新がループして止まりました（React #185）。「再試行」で復旧できます。",
+  "The view hit a rendering error (React #185). Press Retry to recover.": "画面の描画でエラーが起きました（React #185）。「再試行」で復旧できます。",
 }
