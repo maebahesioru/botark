@@ -1460,7 +1460,7 @@ export const useBotStore = create<BotHubState>()(
 
     renameBot: (botId, name) => {
       const trimmed = name.trim()
-      if (trimmed) patchBot(botId, () => ({ name: trimmed }))
+      if (trimmed) patchBot(botId, () => ({ name: trimmed, nameLocked: true }))
     },
 
     setBotAvatar: (botId, avatar) => patchBot(botId, () => ({ avatar })),
@@ -2623,7 +2623,7 @@ export const useBotStore = create<BotHubState>()(
           nextBots[exactIdx] = {
             ...prev,
             name:
-              isGenericGrokName(prev.name) && agent.name
+              !prev.nameLocked && isGenericGrokName(prev.name) && agent.name
                 ? disambiguateGrokBotName(nextBots, agent.name, otherGrokNames, accountSuffix)
                 : prev.name,
             description: agent.description ?? prev.description,
@@ -2650,7 +2650,7 @@ export const useBotStore = create<BotHubState>()(
           claimedBotIds.add(prev.id)
           nextBots[placeholderIdx] = {
             ...prev,
-            name: agent.name ? disambiguateGrokBotName(nextBots, agent.name, otherGrokNames, accountSuffix) : prev.name,
+            name: agent.name && !prev.nameLocked ? disambiguateGrokBotName(nextBots, agent.name, otherGrokNames, accountSuffix) : prev.name,
             selectedAgentId: agent.id,
             description: agent.description ?? prev.description,
             ...(agent.avatarShape ? { avatarShape: agent.avatarShape } : {}),
@@ -2855,7 +2855,7 @@ export const useBotStore = create<BotHubState>()(
           nextBots[exactIdx] = {
             ...prev,
             name:
-              isGenericDsBotName(prev.name) && agent.name
+              !prev.nameLocked && isGenericDsBotName(prev.name) && agent.name
                 ? disambiguateDsBotName(nextBots, agent.name, otherDsNames, accountSuffix)
                 : prev.name,
             description: agent.description ?? prev.description,
@@ -2881,7 +2881,7 @@ export const useBotStore = create<BotHubState>()(
           claimedBotIds.add(prev.id)
           nextBots[placeholderIdx] = {
             ...prev,
-            name: agent.name
+            name: agent.name && !prev.nameLocked
               ? disambiguateDsBotName(nextBots, agent.name, otherDsNames, accountSuffix)
               : prev.name,
             selectedAgentId: agent.id,
