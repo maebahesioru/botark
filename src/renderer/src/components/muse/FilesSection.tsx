@@ -368,7 +368,7 @@ function AccountFilesSection({ accountId }: { accountId: string }) {
             className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-muted"
           />
         </label>
-        <div className="flex gap-1" role="radiogroup" aria-label={t('Filter files')}>
+        <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={t('Filter files')}>
           {FILTERS.map(([id, label]) => (
             <button
               key={id}
@@ -377,7 +377,7 @@ function AccountFilesSection({ accountId }: { accountId: string }) {
               aria-checked={filter === id}
               onClick={() => setFilter(id)}
               className={cn(
-                'press h-6 rounded-full px-2.5 text-[11px] font-medium transition-colors',
+                'press h-6 shrink-0 whitespace-nowrap rounded-full px-2.5 text-[11px] font-medium transition-colors',
                 filter === id ? 'bg-ink text-canvas' : 'bg-hover text-ink-secondary hover:text-ink'
               )}
             >

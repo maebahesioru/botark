@@ -24,7 +24,8 @@ function targetKey(target: DispatchAgentTarget): string {
 export function DispatchMcpSettingsPanel() {
   useDesktopLocale()
   const tr = useT()
-  const grokBots = useBotStore((s) => s.bots.filter((b) => b.platformId === 'grok'))
+  const bots = useBotStore((s) => s.bots)
+  const grokBots = useMemo(() => bots.filter((b) => b.platformId === 'grok'), [bots])
   const accounts = useBotStore((s) => s.accounts)
   const [state, setState] = useState<DispatchMcpStateView | null>(null)
   const [catalog, setCatalog] = useState<DispatchGrokAgentOption[]>([])
