@@ -439,6 +439,16 @@ export class MobileSyncServer {
     this.server = srv
     this.wss = wss
     this.heartbeat = setInterval(() => {
+      // Keep advertised hosts fresh when Wi-Fi/Tailscale addresses change.
+      try {
+        const nextHosts = discoverReachableLanHosts()
+        if (nextHosts.join(',') !== this.hosts.join(',')) {
+          this.hosts = nextHosts
+          this.emitState()
+        }
+      } catch {
+        /* ignore */
+      }
       for (const [ws, client] of this.sockets) {
         if (ws.bufferedAmount >= MAX_WS_BUFFERED_BYTES) {
           this.dropSocket(ws)
@@ -447,8 +457,8 @@ export class MobileSyncServer {
         if (ws.readyState !== WebSocket.OPEN) continue
         if (client.awaitingPong) {
           client.missedPongs += 1
-          // Phones commonly sleep/background for >15s; only drop after 4 missed intervals (~60s).
-          if (client.missedPongs >= 4) {
+          // Phones commonly sleep/background for >15s; only drop after 6 missed intervals (~90s).
+          if (client.missedPongs >= 6) {
             this.dropSocket(ws)
             continue
           }
@@ -758,6 +768,14 @@ export class MobileSyncServer {
         /* ignore malformed client ping */
       }
     })
+    // TCP keepalive so a vanished mobile NAT entry is detected even without app traffic.
+    try {
+      const rawSocket = (ws as unknown as { _socket?: import('node:net').Socket })._socket
+      rawSocket?.setKeepAlive(true, 20_000)
+      rawSocket?.setNoDelay?.(true)
+    } catch {
+      /* ignore */
+    }
     this.sockets.set(ws, client)
     try {
       const device = this.devices.get(deviceId)
