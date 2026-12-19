@@ -253,6 +253,13 @@
     background: var(--color-accent-100);
   }
 
+  /* Native <select> popups: keep option rows legible in dark mode (Windows/Linux Chromium). */
+  select option,
+  select optgroup {
+    background-color: var(--color-surface);
+    color: var(--color-ink);
+  }
+
   :focus-visible {
     outline: 2px solid var(--color-accent-600);
     outline-offset: 2px;
