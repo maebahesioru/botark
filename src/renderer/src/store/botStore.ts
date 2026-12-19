@@ -1,5 +1,6 @@
 import { thoughtTools } from '@adapters/gemini/adapter'
 import { create } from 'zustand'
+import { forwardSpontaneousMessage } from '@/rooms/spontaneousBridge'
 import { persist } from 'zustand/middleware'
 import { shallow } from 'zustand/shallow'
 import { adapterRegistry } from '@adapters/registry'
@@ -506,6 +507,22 @@ export const useBotStore = create<BotHubState>()(
     return { selection, before, target: { ...bot, activeSessionId: sessionId } }
   }
 
+
+/** Forward newly hydrated bot messages that read as proactive pushes (not replies to a user turn) into rooms. */
+function forwardHydratedSpontaneousMessages(botId: string, before: ChatMessage[], hydrated: ChatMessage[]): void {
+  const beforeIds = new Set(before.map((m) => m.id))
+  const sorted = [...hydrated].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+  let prevRole: string | undefined
+  for (const m of sorted) {
+    if (m.role === 'user') { prevRole = m.role; continue }
+    const text = (m.text ?? '').trim()
+    if (m.role === 'bot' && !beforeIds.has(m.id) && prevRole !== 'user' && text) {
+      forwardSpontaneousMessage(botId, text, m.id)
+    }
+    prevRole = m.role
+  }
+}
+
   const commitHistory = (
     bot: Bot,
     selection: symbol,
@@ -514,6 +531,7 @@ export const useBotStore = create<BotHubState>()(
     mergeOptions?: HydratedMergeOptions
   ) => {
     if (!isCurrentSession(bot, selection)) return
+    forwardHydratedSpontaneousMessages(bot.id, before, history)
     historyRefreshCoordinator.markHydrated(bot)
     set((state) => {
       if (!isCurrentSession(bot, selection)) return state
@@ -799,6 +817,7 @@ export const useBotStore = create<BotHubState>()(
       const before = get().messages[bot.id] ?? []
       const applyHydrated = (hydrated: ChatMessage[] | undefined, mergeOptions?: HydratedMergeOptions) => {
         if (!hydrated || !isCurrent()) return
+        forwardHydratedSpontaneousMessages(bot.id, before, hydrated)
         historyRefreshCoordinator.markHydrated(bot)
         set((s) => {
           if (!isCurrent()) return s

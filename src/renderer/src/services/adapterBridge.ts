@@ -48,7 +48,7 @@ function handleEvent(platformId: PlatformId, event: AdapterEvent): void {
       const isRoomTurn = typeof message.conversationId === "string" && message.conversationId.startsWith("room-turn-")
       const pendingTurn = (store.messages[bot.id] ?? []).some((m) => m.role === "user" && (m.delivery === "sending" || m.delivery === "accepted"))
       store.receiveMessage({ ...message, conversationId: bot.id })
-      if (!isRoomTurn && !pendingTurn && message.text.trim()) appendSpontaneousBotMessage(bot.id, message.text)
+      if (!isRoomTurn && !pendingTurn && message.text.trim()) appendSpontaneousBotMessage(bot.id, message.text, message.id)
       break
     }
     case "typing": {
