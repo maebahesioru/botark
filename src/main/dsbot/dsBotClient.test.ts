@@ -23,6 +23,11 @@ vi.mock('electron', () => ({
   }
 }))
 
+vi.mock('../proxyTransport', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../proxyTransport')>()
+  return { ...actual, proxyFetch: vi.fn(actual.proxyFetch) }
+})
+
 import {
   addDsBotMemory,
   answerDsBotQuestion,
@@ -30,6 +35,7 @@ import {
   createDsBotMember,
   decideDsBotApproval,
   deleteDsBotSchedule,
+  exchangeChannelTokenIfNeeded,
   forgetDsBotMemory,
   getDsBotHistory,
   getDsBotMemory,
@@ -55,6 +61,7 @@ import {
   toBase64Url
 } from './dsBotNoise'
 import { clearDsBotAccount, getDsBotAccountRevision, saveDsBotAccount } from './dsBotStore'
+import { proxyFetch } from '../proxyTransport'
 
 function listen(server: Server): Promise<number> {
   return new Promise((resolve) => {
@@ -561,6 +568,48 @@ describe('dsBotClient (MCP, Channel SSE, and Encrypted Relay)', () => {
       endpoint: 'update-bot',
       payload: { id: 'chief', model: 'deepseek/deepseek-reasoner' }
     })
+  })
+
+  it('routes channel token exchange through Node fetch when no proxy is set and proxyFetch when a proxy is set', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    try {
+      fetchSpy.mockResolvedValueOnce(
+        new Response(null, { status: 302, headers: { 'set-cookie': 'dsh_session=direct_cookie; Path=/; HttpOnly' } })
+      )
+      vi.mocked(proxyFetch).mockClear()
+      const direct = await exchangeChannelTokenIfNeeded('https://dsh.example.com/?token=tok_123', undefined)
+      expect(direct).toEqual({ baseUrl: 'https://dsh.example.com', cookie: 'dsh_session=direct_cookie' })
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(fetchSpy).toHaveBeenCalledWith(
+        'https://dsh.example.com/?token=tok_123',
+        expect.objectContaining({ method: 'GET', redirect: 'manual' })
+      )
+      expect(proxyFetch).not.toHaveBeenCalled()
+
+      fetchSpy.mockClear()
+      vi.mocked(proxyFetch).mockResolvedValueOnce(
+        new Response(null, { status: 302, headers: { 'set-cookie': 'dsh_session=proxied_cookie; Path=/; HttpOnly' } })
+      )
+      const proxied = await exchangeChannelTokenIfNeeded(
+        'https://dsh.example.com/?token=tok_123',
+        'http://127.0.0.1:7890'
+      )
+      expect(proxied).toEqual({ baseUrl: 'https://dsh.example.com', cookie: 'dsh_session=proxied_cookie' })
+      expect(proxyFetch).toHaveBeenCalledTimes(1)
+      expect(proxyFetch).toHaveBeenCalledWith(
+        'http://127.0.0.1:7890',
+        'https://dsh.example.com/?token=tok_123',
+        expect.objectContaining({ method: 'GET', redirect: 'manual' })
+      )
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+      vi.mocked(proxyFetch).mockReset()
+      vi.mocked(proxyFetch).mockImplementation(async (proxyUrl, input, init, tlsOpts) => {
+        const actual = await vi.importActual<typeof import('../proxyTransport')>('../proxyTransport')
+        return actual.proxyFetch(proxyUrl, input, init, tlsOpts)
+      })
+    }
   })
 
   it('pairs and streams end-to-end encrypted replies over DS Bot Noise_IK Relay mode', async () => {

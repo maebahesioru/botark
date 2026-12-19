@@ -2433,5 +2433,5 @@ export const KO: Record<string, string> = {
   "Organize bots into sidebar sections. Local to this workspace.": "봇을 사이드바 섹션으로 정리해요. 이 워크스페이스에만 적용돼요.",
   "Section name for {name}": "섹션 이름: {name}",
   "The view got stuck updating in a loop (React #185). Press Retry to recover.": "화면 업데이트가 반복에 빠졌어요(React #185). 재시도를 누르면 복구돼요.",
-  "The view hit a rendering error (React #185). Press Retry to recover.": "화면을 그리다 오류가 났어요(React #185). 재시도를 누르면 복구돼요.",
+  "The view hit a rendering error (React #{0}). Press Retry to recover.": "화면을 그리다 오류가 났어요(React #{0}). 재시도를 누르면 복구돼요.",
 }

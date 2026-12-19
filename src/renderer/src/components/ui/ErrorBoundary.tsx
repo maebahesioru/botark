@@ -2,9 +2,8 @@ import { desktopCopy } from '@/lib/desktopCopy'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, RotateCcw } from 'lucide-react'
 
-
 /** Turn framework minified errors into a readable, localized summary. */
-function localizeError(message: string): string {
+export function localizeError(message: string): string {
   const reactError = /Minified React error #(\d+)/i.exec(message)
   if (reactError) {
     if (reactError[1] === '185') {
@@ -14,8 +13,9 @@ function localizeError(message: string): string {
       )
     }
     return desktopCopy(
-      '界面渲染出错（React #' + reactError[1] + '）。点击“重试”即可恢复。',
-      'The view hit a rendering error (React #' + reactError[1] + '). Press Retry to recover.'
+      '界面渲染出错（React #{0}）。点击“重试”即可恢复。',
+      'The view hit a rendering error (React #{0}). Press Retry to recover.',
+      [reactError[1]]
     )
   }
   return message || desktopCopy('发生了意外错误，可一键恢复', 'Something went wrong. Try again or reload the window.')

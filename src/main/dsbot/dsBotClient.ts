@@ -191,7 +191,7 @@ function parseSetCookies(headers: Headers): string | undefined {
   return pairs.length > 0 ? pairs.join('; ') : undefined
 }
 
-async function exchangeChannelTokenIfNeeded(
+export async function exchangeChannelTokenIfNeeded(
   rawUrl: string,
   proxyUrl: string | undefined,
   existingCookie?: string
