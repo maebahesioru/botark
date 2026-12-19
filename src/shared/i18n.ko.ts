@@ -2435,4 +2435,7 @@ export const KO: Record<string, string> = {
   "The view got stuck updating in a loop (React #185). Press Retry to recover.": "화면 업데이트가 반복에 빠졌어요(React #185). 재시도를 누르면 복구돼요.",
   "The view hit a rendering error (React #{0}). Press Retry to recover.": "화면을 그리다 오류가 났어요(React #{0}). 재시도를 누르면 복구돼요.",
   "Couldn’t load {0}. Check your network or proxy, then try again.": "불러오지 못했어요({0}). 네트워크나 프록시를 확인한 뒤 다시 시도하세요.",
+  "Remote agents are not available for this account yet.": "이 계정에서는 아직 원격 에이전트를 사용할 수 없어요(Google AI Pro / Ultra 등 대상 플랜 필요).",
+  "Grok Bot requires an Ultra subscription or a Premium team seat.": "Grok Bot을 쓰려면 Ultra 구독이나 Premium 팀 시트가 필요해요.",
+  "Gemini request failed (HTTP {0}). Wait a bit and try again.": "Gemini 요청이 실패했어요(HTTP {0}). 잠시 후 다시 시도하세요.",
 }

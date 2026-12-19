@@ -73,6 +73,19 @@ export function desktopNotice(value: string | null | undefined): string | null |
     }
     return value
   }
+  // Provider-side diagnostics that have no CJK text.
+  if (/remote agents are not available for this account yet/i.test(diagnostic)) {
+    return englishDictionary(noticeLocale, 'Remote agents are not available for this account yet.') ?? diagnostic
+  }
+  if (/Grok Bot requires an Ultra subscription or a Premium (?:self-serve )?team seat/i.test(diagnostic)) {
+    return englishDictionary(noticeLocale, 'Grok Bot requires an Ultra subscription or a Premium team seat.') ?? diagnostic
+  }
+  const geminiHttp = /^Gemini HTTP (\d{3})\b/i.exec(diagnostic.trim())
+  if (geminiHttp) {
+    const template = englishDictionary(noticeLocale, 'Gemini request failed (HTTP {0}). Wait a bit and try again.') ??
+      'Gemini request failed (HTTP {0}). Wait a bit and try again.'
+    return template.replace('{0}', geminiHttp[1])
+  }
   // Electron net/fetch failures surface as "ERR_FAILED (-2) loading 'https://…'" strings
   // (usually wrapped in "Error invoking remote method …"), even when they have no CJK text.
   const loadFailure = /^ERR_[A-Z_]+(?:\s*\(-?\d+\))?\s+loading ['"]([^'"]+)['"]/i.exec(diagnostic.trim())

@@ -2433,4 +2433,7 @@ export const JA: Record<string, string> = {
   "The view got stuck updating in a loop (React #185). Press Retry to recover.": "画面の更新がループして止まりました（React #185）。「再試行」で復旧できます。",
   "The view hit a rendering error (React #{0}). Press Retry to recover.": "画面の描画でエラーが起きました（React #{0}）。「再試行」で復旧できます。",
   "Couldn’t load {0}. Check your network or proxy, then try again.": "読み込めませんでした（{0}）。ネットワークかプロキシを確認して再試行してください。",
+  "Remote agents are not available for this account yet.": "このアカウントではまだリモートエージェントを利用できません（Google AI Pro / Ultra など対象プランが必要です）。",
+  "Grok Bot requires an Ultra subscription or a Premium team seat.": "Grok Bot を使うには Ultra サブスクリプションまたは Premium チームシートが必要です。",
+  "Gemini request failed (HTTP {0}). Wait a bit and try again.": "Gemini のリクエストが失敗しました（HTTP {0}）。少し待って再試行してください。",
 }
