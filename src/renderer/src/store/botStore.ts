@@ -516,8 +516,19 @@ function forwardHydratedSpontaneousMessages(botId: string, before: ChatMessage[]
   for (const m of sorted) {
     if (m.role === 'user') { prevRole = m.role; continue }
     const text = (m.text ?? '').trim()
-    if (m.role === 'bot' && !beforeIds.has(m.id) && prevRole !== 'user' && text) {
-      forwardSpontaneousMessage(botId, text, m.id)
+    const delivery = (m as { delivery?: string }).delivery
+    const partial = delivery === 'sending' || delivery === 'accepted' || delivery === 'streaming'
+    if (m.role === 'bot' && !beforeIds.has(m.id) && prevRole !== 'user' && text && !partial) {
+      const refs = (m.attachments ?? [])
+        .map((a) => {
+          const x = a as unknown as Record<string, unknown>
+          const name = typeof x.name === 'string' ? x.name : typeof x.fileName === 'string' ? x.fileName : ''
+          const url = typeof x.url === 'string' ? x.url : typeof x.path === 'string' ? x.path : ''
+          return [name, url].filter(Boolean).join(' ')
+        })
+        .filter((v) => v && !text.includes(v))
+      const body = refs.length ? `${text}\n${refs.map((r) => `[${r}]`).join(' ')}` : text
+      forwardSpontaneousMessage(botId, body, m.id)
     }
     prevRole = m.role
   }
