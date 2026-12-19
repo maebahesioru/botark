@@ -4,6 +4,7 @@ import type { AdapterEvent, PlatformId } from "@adapters/types"
 import { useBotStore } from "@/store/botStore"
 import { HISTORY_POLL_INTERVAL_MS, historyRefreshCoordinator, type HistoryRefreshReason } from "@/store/historyRefresh"
 import { replyWatchdog as watchdog } from "@/store/replyWatchdog"
+import { appendSpontaneousBotMessage } from "@/rooms/roomStore"
 
 /** Clear stale "thinking" and flag the unanswered message. */
 function checkStalledReplies(): void {
@@ -44,7 +45,11 @@ function handleEvent(platformId: PlatformId, event: AdapterEvent): void {
       const bot = getEventBot(store.bots, accountId, message.conversationId, message.sessionId)
       if (!bot) return
       watchdog.touch(bot.id)
+      const isRoomTurn = typeof message.conversationId === "string" && message.conversationId.startsWith("room-turn-")
+      const pendingTurn = Boolean(store.typing[bot.id]) ||
+        (store.messages[bot.id] ?? []).some((m) => m.role === "user" && (m.delivery === "sending" || m.delivery === "accepted"))
       store.receiveMessage({ ...message, conversationId: bot.id })
+      if (!isRoomTurn && !pendingTurn && message.text.trim()) appendSpontaneousBotMessage(bot.id, message.text)
       break
     }
     case "typing": {

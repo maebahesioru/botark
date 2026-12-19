@@ -327,7 +327,25 @@ export class HarkAdapter implements PlatformAdapter {
       message.signal?.throwIfAborted()
       if (polled?.outcome === 'cancelled') throw new AdapterError('no-reply', 'Hark 回复已取消')
       if (polled?.outcome === 'failed') throw new AdapterError('no-reply', polled.error || 'Hark 回复失败')
-      const reply = polled?.outcome === 'timed-out' ? null : polled?.reply
+      let reply = polled?.outcome === 'timed-out' ? null : polled?.reply
+      if (!reply && polled?.outcome === 'timed-out') {
+        // pollReply can miss a fast reply (e.g. room turns with a synthetic conversationId);
+        // fall back to the conversation snapshot and pick up any new assistant message.
+        try {
+          const snap = (await invokeHarkRpc({
+            accountId: message.accountId,
+            op: 'conversationSnapshot',
+            conversationId
+          })) as { messages?: Array<{ id: string; role?: string; content?: string; createdAt?: number }> } | null
+          const fresh = (snap?.messages ?? []).filter(
+            (m) => !afterIds.includes(m.id) && /assistant|bot|hark/i.test(m.role ?? '') && Boolean(m.content?.trim())
+          )
+          const last = fresh[fresh.length - 1]
+          if (last) reply = { id: last.id, content: last.content ?? '', role: last.role ?? 'assistant' } as NonNullable<typeof reply>
+        } catch {
+          /* keep the original timeout outcome */
+        }
+      }
       if (reply) {
         this.finishReply({
           id: reply.id.startsWith('hark_') ? reply.id : `hark_${reply.id}`,
