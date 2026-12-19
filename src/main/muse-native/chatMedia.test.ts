@@ -143,6 +143,50 @@ describe('parseMediaParts', () => {
     })
     expect(parts.map((p) => p.path)).toEqual(['workspace/generated/second.png'])
   })
+
+  it('does not emit both a muse-artifact URI and a workspace path when an outer artifact ID wraps a nested file_ref/source (#173)', () => {
+    const parts = parseMediaParts({
+      presentations: [
+        {
+          kind: 'artifact',
+          artifact_id: 'art_puppy',
+          data: {
+            title: '小狗在草坪上',
+            mime_type: 'image/png',
+            file_ref: { path: '/home/muse/workspace/generated/puppy.png' }
+          }
+        }
+      ],
+      attachments: [
+        { type: 'image', path: 'https://muse.ai/fs/raw/workspace/generated/puppy.png?sig=hist&se=1' }
+      ]
+    })
+    expect(parts.map((p) => p.path)).toEqual(['workspace/generated/puppy.png'])
+  })
+
+  it('falls back to nested data objects when outer source, file_ref, or artifact fields are primitives (#173)', () => {
+    for (const key of ['source', 'file_ref', 'artifact'] as const) {
+      const nested =
+        key === 'source'
+          ? { source: { media_type: 'image/png', path: 'workspace/generated/puppy.png' } }
+          : key === 'file_ref'
+            ? { file_ref: { path: 'workspace/generated/puppy.png' } }
+            : { artifact: { path: 'workspace/generated/puppy.png' } }
+      const parts = parseMediaParts({
+        presentations: [
+          {
+            kind: 'artifact',
+            artifact_id: 'art_puppy',
+            source: 'web',
+            file_ref: 'none',
+            artifact: 'none',
+            data: { title: '小狗在草坪上', mime_type: 'image/png', ...nested }
+          }
+        ]
+      })
+      expect(parts.map((p) => p.path), key).toEqual(['workspace/generated/puppy.png'])
+    }
+  })
 })
 
 describe('history media stitching', () => {
@@ -210,6 +254,36 @@ describe('history media stitching', () => {
     expect(transcript[1]!.media?.map((m) => m.path)).toEqual([
       'workspace/generated/sichuan_tea.png',
       'workspace/generated/sichuan_tea_v2.png'
+    ])
+  })
+
+  it('retains textless attachment-only user turns as turn boundaries in parseHistoryTranscript (#173)', () => {
+    const rawHistory = {
+      ok: true,
+      result: {
+        chat_events: [
+          { event_name: 'message.user', message_id: 'u1', occurred_at_ms: 1000, payload: { display_text: '生成一只小狗在草坪上的图片' } },
+          {
+            event_name: 'message.assistant', message_id: 'b1', occurred_at_ms: 1500,
+            payload: { display_text: '生成好了，Magic。', attachments: [{ type: 'image', path: 'workspace/generated/puppy.png', image_id: 'puppy_1' }] }
+          },
+          {
+            event_name: 'message.user', message_id: 'u2', occurred_at_ms: 2000,
+            payload: { display_text: '', items: [{ type: 'image', filename: 'puppy.png', mime_type: 'image/png' }] }
+          },
+          {
+            event_name: 'message.assistant', message_id: 'b2', occurred_at_ms: 2500,
+            payload: { display_text: '小狗在草坪上', attachments: [{ type: 'image', path: 'https://muse.ai/fs/raw/workspace/generated/puppy.png?sig=2&se=2', image_id: 'puppy_1' }] }
+          }
+        ]
+      }
+    }
+    const transcript = parseHistoryTranscript(rawHistory)
+    expect(transcript.map((m) => [m.id, m.role, m.text, m.media?.map((p) => p.path) ?? []])).toEqual([
+      ['muse_user_u1', 'user', '生成一只小狗在草坪上的图片', []],
+      ['muse_native_b1', 'bot', '生成好了，Magic。', ['workspace/generated/puppy.png']],
+      ['muse_user_u2', 'user', '[puppy.png]', []],
+      ['muse_native_b2', 'bot', '小狗在草坪上', ['https://muse.ai/fs/raw/workspace/generated/puppy.png?sig=2&se=2']]
     ])
   })
 

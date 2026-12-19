@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import { MUSE_STREAM_SUPERSEDED, MuseChatChannel, streamChat } from './chat'
-import { historyAssistantsAfterTurn, parseHistoryTranscript, parseRichWidgets } from './chatExtractors'
+import { historyAssistantsAfterTurn, parseHistoryTranscript, parseMediaParts, parseRichWidgets } from './chatExtractors'
 import type { MuseNativeGateway, SubscriptionHandle } from './gateway'
 
 class FakeGateway extends EventEmitter {
@@ -532,6 +532,75 @@ describe('Muse turn ownership and deadline', () => {
       await turn
       const allImages = [...finalById.values()].flatMap((row) => row.media ?? [])
       expect(allImages.map((m) => m.path)).toEqual(['workspace/generated/park.png'])
+    } finally {
+      channel.stop()
+    }
+  })
+
+  it('emits one image when the live stream presents on bot_2 first while history attaches tool/artifact media to bot_1 (#173)', async () => {
+    const fake = new FakeGateway()
+    const gateway = fake as unknown as MuseNativeGateway
+    const channel = new MuseChatChannel(gateway)
+    const accepted = deferred<void>()
+    const finalById = new Map<string, { text: string; media?: Array<{ path: string }> }>()
+    const now = Date.now()
+    const historyPayload = {
+      events: [
+        { event_name: 'message.user', message_id: 'usr_1', occurred_at_ms: now, payload: { display_text: '生成一只小狗在草坪上的图片' } },
+        {
+          event_name: 'tool_call.completed', message_id: 'bot_1', occurred_at_ms: now + 400,
+          payload: { name: 'generate_image', result: { output_path: '/home/muse/workspace/generated/puppy.png', image_id: 'puppy_1' } }
+        },
+        {
+          event_name: 'message.assistant', message_id: 'bot_1', occurred_at_ms: now + 500,
+          payload: { display_text: '生成好了，Magic。', attachments: [{ type: 'image', path: 'workspace/generated/puppy.png', image_id: 'puppy_1' }] }
+        },
+        {
+          event_name: 'message.assistant', message_id: 'bot_2', occurred_at_ms: now + 800,
+          payload: {
+            display_text: '小狗在草坪上',
+            presentations: [{
+              kind: 'artifact', artifact_id: 'art_puppy_hist',
+              data: { title: '小狗在草坪上', mime_type: 'image/png', file_ref: { path: 'workspace/generated/puppy.png' } }
+            }],
+            attachments: [{ type: 'image', path: 'https://muse.ai/fs/raw/workspace/generated/puppy.png?sig=hist&se=10' }]
+          }
+        }
+      ]
+    }
+    const turn = streamChat(gateway, channel, {
+      text: '生成一只小狗在草坪上的图片', nodeId: 'dev', sessionId: 'sess_1', onAck: () => accepted.resolve()
+    }, (u) => {
+      if (u.done) finalById.set(u.messageId, { text: u.text, media: u.media })
+    }, { settleMs: 5, timeoutMs: 2000 })
+    try {
+      await accepted.promise
+      fake.pushChatEvent('delta.message_start', { session_id: 'sess_1', message_id: 'bot_1' }, 1)
+      fake.pushChatEvent('delta.text_append', { session_id: 'sess_1', message_id: 'bot_1', text: '生成好了，Magic。' }, 2)
+      fake.pushChatEvent('delta.message_done', { session_id: 'sess_1', message_id: 'bot_1', status: 'completed', display_text: '生成好了，Magic。' }, 3)
+      fake.pushChatEvent('delta.placeholder', { session_id: 'sess_1', message_id: 'bot_2', text: '小狗在草坪上' }, 4)
+      fake.pushChatEvent('delta.presentation', {
+        session_id: 'sess_1', message_id: 'bot_2', display_text: '小狗在草坪上',
+        attachments: [{ type: 'image', path: 'https://muse.ai/fs/raw/workspace/generated/puppy.png?sig=live&se=9', image_id: 'puppy_1' }]
+      }, 5)
+      fake.pushChatEvent('delta.message_done', {
+        session_id: 'sess_1', message_id: 'bot_2', status: 'completed', display_text: '小狗在草坪上',
+        attachments: [{ type: 'image', path: '/fs/raw/workspace/generated/puppy.png', image_id: 'puppy_1' }]
+      }, 6)
+      fake.historyPayload = historyPayload
+      await turn
+
+      expect([...finalById.entries()].map(([id, row]) => [id, row.media?.map((m) => m.path) ?? []])).toEqual([
+        ['bot_1', []],
+        ['bot_2', ['workspace/generated/puppy.png']]
+      ])
+      const bot2History = (historyPayload.events[3] as { payload: Record<string, unknown> }).payload
+      expect(parseMediaParts(bot2History).map((p) => p.path)).toEqual(['workspace/generated/puppy.png'])
+      const hydrated = parseHistoryTranscript(historyPayload).filter((m) => m.role === 'bot')
+      expect(hydrated.map((m) => [m.id, m.media?.map((p) => p.path) ?? []])).toEqual([
+        ['muse_native_bot_1', ['workspace/generated/puppy.png']],
+        ['muse_native_bot_2', []]
+      ])
     } finally {
       channel.stop()
     }

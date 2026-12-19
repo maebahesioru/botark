@@ -12,7 +12,10 @@ export function buildConversationMarkdown(
   bot: Pick<Bot, 'name'>, platformName: string, messages: readonly ChatMessage[], locale: Locale = 'zh',
   exportedAt = new Date()
 ): string {
-  const date = new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en', { dateStyle: 'medium', timeStyle: 'short' })
+  const date = new Intl.DateTimeFormat(
+    locale === 'zh' ? 'zh-CN' : locale === 'ja' ? 'ja-JP' : locale === 'es' ? 'es-ES' : locale === 'ko' ? 'ko-KR' : 'en',
+    { dateStyle: 'medium', timeStyle: 'short' }
+  )
   const title = translate(locale, '{name} ({platform})', { name: bot.name, platform: platformName })
   const header = `# ${title}\n\n${translate(locale, 'Exported on {date}', { date: date.format(exportedAt) })}`
   const turns = messages.map((message) => {

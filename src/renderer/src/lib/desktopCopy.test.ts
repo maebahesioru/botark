@@ -96,4 +96,31 @@ describe('desktop localization', () => {
     expect(desktopCopy('代码', 'Code')).toBe('Código')
     expect(desktopCopy('未收到回复', 'No reply')).toBe('Sin respuesta')
   })
+
+  it('translates static and parameterized notices into Korean while preserving brand names and values', () => {
+    usePrefsStore.getState().setLocale('ko')
+    expect(desktopNotice('未找到 cloudflared，无法发布临时公网门户')).toBe(
+      'cloudflared를 찾지 못했어요. 임시 포털이 게시되지 않았어요.'
+    )
+    expect(desktopNotice('已送达，但没有收到回复')).toBe('전달되었지만 답장을 받지 못했어요')
+    expect(desktopNotice('已达 1 轮上限，待回复：@成员 A')).toBe('라운드 한도에 도달했어요 (1). 아직 대기 중: @成员 A')
+    expect(desktopNotice('成员 A 本轮未送达。')).toBe('메시지가 成员 A에게 전달되지 않았어요.')
+    expect(desktopNotice('MCP 服务「filesystem」正在启动中，请稍候')).toBe(
+      'MCP 서버 “filesystem”을 시작하는 중이에요. 잠시 기다려 주세요.'
+    )
+    expect(desktopNotice("Error invoking remote method 'botark:workspace': Error: 无效的 MCP 服务 URL（Example）：url 必须为字符串")).toBe(
+      'MCP 서버 “Example”의 URL이 올바르지 않아요: URL은 문자열이어야 해요.'
+    )
+    expect(desktopNotice('这个任意文本应保持不变')).toBe('这个任意文本应保持不变')
+  })
+
+  it('interpolates desktopCopy values after looking up the Korean template', () => {
+    usePrefsStore.getState().setLocale('ko')
+    expect(desktopCopy('已同步 {0} 个 Bot 到左侧列表', 'Synced {0} bots to the sidebar.', [5])).toBe(
+      '봇 5개를 사이드바에 동기화했어요.'
+    )
+    expect(desktopCopy('第 {0}/{1} 轮', 'Turn {0}/{1}', [2, 4])).toBe('턴 2/4')
+    expect(desktopCopy('代码', 'Code')).toBe('코드')
+    expect(desktopCopy('未收到回复', 'No reply')).toBe('답장 없음')
+  })
 })

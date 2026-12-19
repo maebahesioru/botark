@@ -344,7 +344,7 @@ export function GeneralSettingsSection({
           />
         </div>
 
-        <div className="flex items-center justify-between px-4 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
           <div>
             <p className="text-[14px] font-medium text-ink">{tr('Language')}</p>
             <p className="text-[12px] text-ink-muted">{tr('Choose the display language')}</p>
@@ -357,7 +357,8 @@ export function GeneralSettingsSection({
               { value: 'zh', label: '简体中文' },
               { value: 'en', label: 'English' },
               { value: 'ja', label: '日本語' },
-              { value: 'es', label: 'Español' }
+              { value: 'es', label: 'Español' },
+              { value: 'ko', label: '한국어' }
             ]}
           />
         </div>

@@ -1,4 +1,5 @@
 import type { MenuItemConstructorOptions } from 'electron'
+import { displayLocaleFromTag } from '@shared/displayLocale'
 
 /** Keep the standard macOS editing and window commands alongside Settings. */
 export function settingsMenuTemplate(
@@ -6,6 +7,7 @@ export function settingsMenuTemplate(
   openSettings: () => void,
   locale = 'en'
 ): MenuItemConstructorOptions[] {
+  const displayLocale = displayLocaleFromTag(locale)
   return [
     {
       label: appName,
@@ -13,13 +15,15 @@ export function settingsMenuTemplate(
         { role: 'about' },
         { type: 'separator' },
         {
-          label: /^zh(?:[-_]|$)/i.test(locale)
+          label: displayLocale === 'zh'
             ? '设置…'
-            : /^ja(?:[-_]|$)/i.test(locale)
+            : displayLocale === 'ja'
               ? '設定…'
-              : /^es(?:[-_]|$)/i.test(locale)
+              : displayLocale === 'es'
                 ? 'Ajustes…'
-                : 'Settings…',
+                : displayLocale === 'ko'
+                  ? '설정…'
+                  : 'Settings…',
           accelerator: 'Command+,',
           click: openSettings
         },

@@ -249,9 +249,9 @@ export function registerMobileSyncIpc(): void {
     }
     if (snapshotRequestId) {
       const pending = pendingSnapshots.get(event.sender)
-      if (!pending || pending.id !== snapshotRequestId) return
-      ensureServer().updateSnapshot(workspace, Boolean(publishSnapshot), sync)
-      pending.finish()
+      if (pending && pending.id !== snapshotRequestId) return
+      ensureServer().updateSnapshot(workspace, pending ? Boolean(publishSnapshot) : true, sync)
+      pending?.finish()
     } else {
       ensureServer().updateSnapshot(workspace, true, sync)
     }

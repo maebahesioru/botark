@@ -1060,6 +1060,7 @@ async function consumeGeminiWebStream(opts: {
   let accepted = false
   let lastText = ''
   let lastMetaSig = ''
+  let replyId = ''
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
 
   const markAccepted = (sid: string) => {
@@ -1082,12 +1083,14 @@ async function consumeGeminiWebStream(opts: {
     const snap = accumulator.snapshot(done)
     if (!snap) return
     if (snap.conversationId) markAccepted(snap.conversationId)
-    const replyId = snap.candidateId ? `geminiweb_${snap.candidateId}` : `geminiweb_reply_${messageId}`
+    if (!replyId) {
+      replyId = snap.candidateId.startsWith('rc_') ? `geminiweb_${snap.candidateId}` : `geminiweb_reply_${messageId}`
+    }
     const metaSig = JSON.stringify([snap.thought, snap.tools, snap.media])
     if (!done && snap.text === lastText && metaSig === lastMetaSig) return
     if (snap.text.length > lastText.length || done) lastText = snap.text
     lastMetaSig = metaSig
-    if (done && snap.conversationId && snap.candidateId) {
+    if (done && snap.conversationId && snap.candidateId.startsWith('rc_')) {
       sessionCursors.set(cursorKey(accountId, snap.conversationId), {
         conversationId: snap.conversationId,
         responseId: snap.responseId,
@@ -1153,7 +1156,7 @@ async function consumeGeminiWebStream(opts: {
     const hasFinalContent = Boolean(finalSnap && (finalSnap.text || finalSnap.media.length > 0 || finalSnap.tools.length > 0))
     if (!hasFinalContent) {
       recoveryAttempted = true
-      const recovered = await recoverGeminiWebReplyFromHistory(accountId, conversationId, messageId, run.sessionId, opts.promptText, overallSignal)
+      const recovered = await recoverGeminiWebReplyFromHistory(accountId, conversationId, messageId, run.sessionId, opts.promptText, replyId, overallSignal)
       if (recovered) {
         markAccepted(run.sessionId || '')
         onEvent(recovered)
@@ -1177,7 +1180,7 @@ async function consumeGeminiWebStream(opts: {
       throw error
     }
     if (accepted && run.sessionId && !recoveryAttempted) {
-      const recovered = await recoverGeminiWebReplyFromHistory(accountId, conversationId, messageId, run.sessionId, opts.promptText, signal)
+      const recovered = await recoverGeminiWebReplyFromHistory(accountId, conversationId, messageId, run.sessionId, opts.promptText, replyId, signal)
         .catch(() => null)
       if (recovered) {
         onEvent(recovered)
@@ -1209,6 +1212,7 @@ async function recoverGeminiWebReplyFromHistory(
   messageId: string,
   sessionId: string | undefined,
   promptText: string,
+  fallbackReplyId: string,
   signal: AbortSignal
 ): Promise<GeminiWebTurnEvent | null> {
   if (!sessionId) return null
@@ -1229,7 +1233,7 @@ async function recoverGeminiWebReplyFromHistory(
       conversationId,
       sessionId,
       messageId,
-      replyId: reply.id,
+      replyId: fallbackReplyId || (reply.id.startsWith('rc_') ? `geminiweb_${reply.id}` : reply.id),
       text: reply.text,
       done: true,
       thought: reply.thought,

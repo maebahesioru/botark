@@ -1,7 +1,7 @@
 import { shallow } from 'zustand/shallow'
 import type { IncomingMessage } from '@adapters/types'
 import type { MuseHistoryMessageView } from '@shared/ipc'
-import { canonicalMediaPath, preferredMediaPath } from '@shared/mediaIdentity'
+import { canonicalMediaPath, isSameMediaPart, preferredMediaPath } from '@shared/mediaIdentity'
 import { orcaHistoryHash } from '@shared/orcaHistory'
 import { asArray, asObj, str, trimStr } from '@shared/parse'
 import type { Bot, ChatMediaPart, ChatMessage } from '@/types'
@@ -507,11 +507,63 @@ export function mergeReplyDelta(prev: ChatMessage, delta: ReplyDelta, finalized:
   return { ...prev, text, widgets, tools, media, richWidgets }
 }
 
+export interface HydratedMergeOptions {
+  /** Keep one copy of turn media when history attributes it to a different bubble than the live stream (#173). */
+  turnMediaDedup?: boolean
+}
+
+function dedupeHydratedTurnMedia(
+  messages: ChatMessage[],
+  hydratedMediaById: ReadonlyMap<string, ChatMediaPart[]>
+): ChatMessage[] {
+  if (!hydratedMediaById.size) return messages
+  let patches: Map<number, ChatMediaPart[] | undefined> | undefined
+  let turnStart = 0
+  let turnOwners: Array<{ id: string; part: ChatMediaPart }> = []
+
+  const flushTurn = (end: number): void => {
+    if (turnOwners.length) {
+      for (let i = turnStart; i < end; i += 1) {
+        const m = messages[i]!
+        if (m.role !== 'bot' || !m.media?.length) continue
+        const remaining = m.media.filter((part) =>
+          !turnOwners.some((owner) => owner.id !== m.id && isSameMediaPart(owner.part, part))
+        )
+        if (remaining.length === m.media.length) continue
+        ;(patches ??= new Map()).set(i, remaining.length ? remaining : undefined)
+      }
+    }
+    turnOwners = []
+    turnStart = end + 1
+  }
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const m = messages[i]!
+    if (m.role === 'user') {
+      flushTurn(i)
+      continue
+    }
+    const remoteMedia = hydratedMediaById.get(m.id)
+    if (remoteMedia) {
+      for (const part of remoteMedia) {
+        if (!turnOwners.some((owner) => isSameMediaPart(owner.part, part))) {
+          turnOwners.push({ id: m.id, part })
+        }
+      }
+    }
+  }
+  flushTurn(messages.length)
+
+  if (!patches) return messages
+  return messages.map((m, i) => (patches!.has(i) ? { ...m, media: patches!.get(i) } : m))
+}
+
 /** Merge history while preserving turns that arrived or changed after the request began. */
 export function mergeHydratedMessages(
   existing: ChatMessage[],
   hydrated: ChatMessage[],
-  beforeRequest?: ChatMessage[]
+  beforeRequest?: ChatMessage[],
+  options?: HydratedMergeOptions
 ): ChatMessage[] {
   if (hydrated.length === 0) return existing
   const { accountId, agentId } = hydrated[0]!
@@ -570,16 +622,22 @@ export function mergeHydratedMessages(
     }
   }
 
+  const hydratedMediaById = options?.turnMediaDedup ? new Map<string, ChatMediaPart[]>() : undefined
   const mergedHydrated = Array.from(hydratedById.values(), (remote) => {
     const local = existingById.get(remote.id) ?? localByHistoryId.get(remote.id)
-    if (!local) return remote
+    if (!local) {
+      if (remote.media?.length) hydratedMediaById?.set(remote.id, remote.media)
+      return remote
+    }
     const live = liveIds.has(local.id)
     const delivering = local.delivery === 'sending' || local.delivery === 'accepted' ||
       local.error === SEND_STILL_PENDING_TEXT
+    const id = delivering || live ? local.id : remote.id
+    if (remote.media?.length) hydratedMediaById?.set(id, remote.media)
     return {
       ...local,
       ...remote,
-      id: delivering || live ? local.id : remote.id,
+      id,
       text: live && local.text && !isOmittedPlaceholderText(local.text) ? local.text : remote.text,
       createdAt: live ? local.createdAt : remote.createdAt,
       widgets: live ? local.widgets ?? remote.widgets : remote.widgets ?? local.widgets,
@@ -593,9 +651,10 @@ export function mergeHydratedMessages(
   const combined = [...keptLocal, ...mergedHydrated]
   combined.sort((a, b) => a.createdAt - b.createdAt)
   const seen = new Set<string>()
-  return combined.filter((m) => {
+  const deduped = combined.filter((m) => {
     if (seen.has(m.id)) return false
     seen.add(m.id)
     return true
   })
+  return hydratedMediaById ? dedupeHydratedTurnMedia(deduped, hydratedMediaById) : deduped
 }

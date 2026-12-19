@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
@@ -23,19 +23,17 @@ export function ConfigureSectionsDialog({ open, onOpenChange }: ConfigureSection
   const addGroup = useBotStore((s) => s.addGroup)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
 
-  const openChange = (next: boolean) => {
-    if (next) {
-      const nextDrafts: Record<string, string> = {}
-      for (const g of useBotStore.getState().groups) nextDrafts[g.id] = g.name
-      setDrafts(nextDrafts)
-    }
-    onOpenChange(next)
-  }
+  useEffect(() => {
+    if (!open) return
+    const nextDrafts: Record<string, string> = {}
+    for (const g of useBotStore.getState().groups) nextDrafts[g.id] = g.name
+    setDrafts(nextDrafts)
+  }, [open])
 
   return (
     <Dialog
       open={open}
-      onOpenChange={openChange}
+      onOpenChange={onOpenChange}
       title={t('Configure sections')}
       description="Organize bots into sidebar sections. Local to this workspace."
       showDescription
@@ -76,7 +74,8 @@ export function ConfigureSectionsDialog({ open, onOpenChange }: ConfigureSection
                   else setDrafts((d) => ({ ...d, [group.id]: group.name }))
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter') (event.target as HTMLInputElement).blur()
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                  if (event.key === 'Enter') event.currentTarget.blur()
                 }}
                 className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none"
               />

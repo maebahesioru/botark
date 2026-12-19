@@ -958,6 +958,8 @@ interface CandidateAccum {
  * Gemini Web emits cumulative candidate snapshots (and occasionally delta chunks);
  * selecting the primary candidate yields a monotonic reply text.
  */
+const ANON_PRIMARY_CANDIDATE_KEY = 'anon'
+
 export class GeminiWebStreamAccumulator {
   private readonly candidates = new Map<string, CandidateAccum>()
   private primaryId: string | undefined
@@ -967,29 +969,37 @@ export class GeminiWebStreamAccumulator {
 
   push(payload: unknown): GeminiWebTurnSnapshot | null {
     let found = false
+    let seenAnon = false
     const visit = (node: unknown, depth: number) => {
       if (depth > 8) return
       const candidate = extractCandidateFromNode(node)
       if (candidate) {
         found = true
+        if (!candidate.candidateId) {
+          if (seenAnon) return
+          seenAnon = true
+        }
         if (candidate.conversationId) this.fallbackConversationId = candidate.conversationId
         if (candidate.responseId) this.fallbackResponseId = candidate.responseId
-        const key = candidate.candidateId || `anon_${this.primaryId ?? 0}`
+        const upgradingAnon = Boolean(candidate.candidateId && this.primaryId === ANON_PRIMARY_CANDIDATE_KEY)
+        const anon = upgradingAnon ? this.candidates.get(ANON_PRIMARY_CANDIDATE_KEY) : undefined
+        const key = candidate.candidateId || ANON_PRIMARY_CANDIDATE_KEY
         const existing = this.candidates.get(key)
-        const text = mergeStreamText(existing?.text ?? '', candidate.text)
-        const media = existing?.media ?? new Map<string, MuseMediaPartView>()
+        const text = mergeStreamText(existing?.text ?? anon?.text ?? '', candidate.text)
+        const media = existing?.media ?? anon?.media ?? new Map<string, MuseMediaPartView>()
         collectMediaFromTree(candidate.raw, media)
-        const thought = collectThoughtFromCandidate(candidate.raw) ?? existing?.thought
+        const thought = collectThoughtFromCandidate(candidate.raw) ?? existing?.thought ?? anon?.thought
         this.candidates.set(key, {
-          conversationId: candidate.conversationId || existing?.conversationId || this.fallbackConversationId,
-          responseId: candidate.responseId || existing?.responseId || this.fallbackResponseId,
+          conversationId: candidate.conversationId || existing?.conversationId || anon?.conversationId || this.fallbackConversationId,
+          responseId: candidate.responseId || existing?.responseId || anon?.responseId || this.fallbackResponseId,
           candidateId: key,
           text,
           thought,
           media,
           latestRaw: candidate.raw
         })
-        if (!this.primaryId) this.primaryId = key
+        if (upgradingAnon) this.candidates.delete(ANON_PRIMARY_CANDIDATE_KEY)
+        if (!this.primaryId || upgradingAnon) this.primaryId = key
         return
       }
       const arr = asArr(node)
@@ -1039,7 +1049,8 @@ function isConversationId(value: unknown): value is string {
 function parseConversationEntry(entry: unknown[]): GeminiWebConversationSummary | null {
   const idIdx = entry.findIndex((v, idx) => idx < 3 && isConversationId(v))
   if (idIdx < 0) return null
-  const conversationId = entry[idIdx] as string
+  const rawId = entry[idIdx] as string
+  const conversationId = rawId.startsWith('c_') ? rawId : `c_${rawId}`
   const title = entry.slice(0, 4).find((v, idx): v is string =>
     idx !== idIdx && typeof v === 'string' && v.trim().length > 0 &&
     !v.startsWith('c_') && !v.startsWith('r_') && !v.startsWith('rc_') && !/^gem_[\w-]+$/.test(v)

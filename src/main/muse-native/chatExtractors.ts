@@ -1105,7 +1105,7 @@ export function parseMediaParts(payload: Record<string, unknown>): MuseMediaPart
     const mime = field('mime_type', 'mimeType', 'media_type', 'content_type') || undefined
     const name = field('filename', 'file_name', 'name', 'label', 'title', 'display_text') || undefined
     const imageId = field('image_id', 'imageId') || undefined
-    const artifactObj = asObj(c['artifact'])
+    const artifactObj = asObj(c['artifact']) ?? asObj(nestedData?.['artifact'])
     const fileArtifactType =
       typ === 'file' ||
       typ === 'file_ref' ||
@@ -1124,12 +1124,12 @@ export function parseMediaParts(payload: Record<string, unknown>): MuseMediaPart
         : '') || undefined
 
     // Explicit image / attachment / file objects
-    const sourceObj = asObj(c['source'])
+    const sourceObj = asObj(c['source']) ?? asObj(nestedData?.['source'])
     const sourceMime = sourceObj ? museString(sourceObj['media_type'] || sourceObj['mime_type'] || sourceObj['mimeType']) || mime : mime
     const sourcePath = sourceObj
       ? museString(sourceObj['url'] || sourceObj['path']) || extractInlineImageUri(sourceObj, sourceMime)
       : ''
-    const fileRefObj = asObj(c['file_ref'] ?? c['fileRef'])
+    const fileRefObj = asObj(c['file_ref']) ?? asObj(c['fileRef']) ?? asObj(nestedData?.['file_ref']) ?? asObj(nestedData?.['fileRef'])
     const fileRefPath = fileRefObj
       ? museString(fileRefObj['path'] || fileRefObj['file_path'] || fileRefObj['url'])
       : ''
@@ -1631,6 +1631,31 @@ function userTextFromPayload(p: Record<string, unknown>, e: Record<string, unkno
   return ''
 }
 
+function userAttachmentSummary(p: Record<string, unknown>, e: Record<string, unknown>): string {
+  const bags: unknown[] = []
+  for (const key of ['items', 'attachments', 'resources', 'files', 'content']) {
+    const v = p[key] ?? e[key]
+    if (Array.isArray(v)) bags.push(...v)
+  }
+  const labels: string[] = []
+  for (const raw of bags) {
+    const o = asObj(raw)
+    if (!o) continue
+    const kind = museString(o['type'] || o['kind']).toLowerCase()
+    if (kind === 'text' || kind === 'markdown') continue
+    const fileRef = asObj(o['file_ref'] ?? o['fileRef'])
+    const rawName =
+      museString(o['filename'] || o['file_name'] || o['name'] || o['title'] || fileRef?.['filename']) ||
+      museString(fileRef?.['path'] || o['path']).split('/').pop() ||
+      ''
+    const name = rawName.split('/').pop() || ''
+    const mime = museString(o['mime_type'] || o['mimeType']).toLowerCase()
+    const isImage = kind === 'image' || mime.startsWith('image/') || IMAGE_EXT_RE.test(name)
+    labels.push(name ? `[${name}]` : isImage ? '[Image]' : '[File]')
+  }
+  return labels.join(' ')
+}
+
 export function mergeMediaPartsDedup(
   a: MuseMediaPart[] | undefined,
   b: MuseMediaPart[] | undefined
@@ -1721,7 +1746,7 @@ export function parseHistoryTranscript(raw: unknown): MuseHistoryMessage[] {
       }
       pendingToolMedia = []
       turnMediaById.clear()
-      const text = userTextFromPayload(p, e)
+      const text = userTextFromPayload(p, e) || userAttachmentSummary(p, e)
       if (!text) continue
       const prev = byId.get(id)
       byId.set(id, {

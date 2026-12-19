@@ -486,6 +486,8 @@ describe('overview summary, formatting, and memoized selectors with live store u
     expect(formatRelativeTime(now - 5 * 60_000, now, 'zh')).toBe('5 分钟前')
     expect(formatRelativeTime(now - 3 * 3_600_000, now, 'en')).toBe('3h ago')
     expect(formatRelativeTime(now - 2 * 86_400_000, now, 'zh')).toBe('2 天前')
+    expect(formatRelativeTime(now - 5 * 60_000, now, 'ko')).toBe('5분 전')
+    expect(formatRelativeTime(now - 10_000, now, 'ko')).toBe('방금')
 
     const failedMessage: ChatMessage = {
       id: 'f1',
@@ -558,6 +560,7 @@ describe('overview summary, formatting, and memoized selectors with live store u
       '1 needs you · 1 working · 1 artifact'
     )
     expect(formatCanvasSummaryLine(summary, 'zh')).toBe('2 项待你处理 · 2 个进行中 · 0 个产物')
+    expect(formatCanvasSummaryLine(summary, 'ko')).toBe('2건 확인 필요 · 2건 진행 중 · 0개 결과물')
   })
 
   it('preserves unchanged sibling rows and summary counts when another bot streams a message delta', () => {

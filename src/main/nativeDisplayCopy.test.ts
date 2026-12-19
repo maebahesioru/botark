@@ -31,7 +31,9 @@ describe('native display copy', () => {
     ['en-US', 'ja', 'キャンセル'],
     ['ja-JP', 'en', 'Cancel'],
     ['en-US', 'es', 'Cancelar'],
-    ['es-ES', 'en', 'Cancel']
+    ['es-ES', 'en', 'Cancel'],
+    ['en-US', 'ko', '취소'],
+    ['ko-KR', 'en', 'Cancel']
   ])('uses the app preference (%s system, %s app)', (system, locale, expected) => {
     getLocale.mockReturnValue(system)
     expect(display.setNativeDisplayLocale(locale)).toBe(true)
@@ -53,5 +55,12 @@ describe('native display copy', () => {
     expect(display.getNativeDisplayLocale()).toBe('es')
     expect(display.nativeDisplayCopy('取消', 'Cancel')).toBe('Cancelar')
     expect(display.nativeDisplayCopy('目录：{0}', 'Directory: {0}', ['/tmp/work'])).toBe('Directorio: /tmp/work')
+  })
+
+  it('localizes native copy into Korean when the system locale is Korean', () => {
+    getLocale.mockReturnValue('ko-KR')
+    expect(display.getNativeDisplayLocale()).toBe('ko')
+    expect(display.nativeDisplayCopy('取消', 'Cancel')).toBe('취소')
+    expect(display.nativeDisplayCopy('目录：{0}', 'Directory: {0}', ['/tmp/work'])).toBe('디렉터리: /tmp/work')
   })
 })

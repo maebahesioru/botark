@@ -159,3 +159,46 @@ it('relays mobile room creation to the renderer window and returns structured re
   expect(created.status).toBe(201)
   expect(await created.json()).toEqual({ ok: true, roomId: 'room_ipc_1' })
 })
+
+it('applies a renderer snapshot that arrives after the refresh timeout instead of dropping it', async () => {
+  const sender = new Renderer()
+  let onRefresh = (id: string) => sender.pushSnapshot(id, 'initial-bot')
+  sender.on(MOBILE_SYNC_CHANNELS.stateChanged, (state: MobileSyncStateView) => {
+    if (state.snapshotRequestId) onRefresh(state.snapshotRequestId)
+  })
+  const exportBundle = fixture.handle.get(MOBILE_SYNC_CHANNELS.exportOfflineBundle)! as (
+    event: unknown
+  ) => Promise<{ filePath: string; transferKey: string }>
+  const readSelectedBot = async (exported: { filePath: string; transferKey: string }) => {
+    const envelope = JSON.parse(readFileSync(exported.filePath, 'utf8')) as { payload: string }
+    const bundle = JSON.parse(decryptAesGcmCombined(envelope.payload, exported.transferKey)) as {
+      snapshot: MobileWorkspaceSnapshot
+    }
+    return bundle.snapshot.selectedBotId
+  }
+
+  expect(await readSelectedBot(await exportBundle({ sender }))).toBe('initial-bot')
+
+  let delayedId = ''
+  onRefresh = (id) => { delayedId = id }
+  vi.useFakeTimers()
+  try {
+    const timedOut = exportBundle({ sender })
+    expect(delayedId).toBeTruthy()
+    await vi.advanceTimersByTimeAsync(3_100)
+    expect(await readSelectedBot(await timedOut)).toBe('initial-bot')
+  } finally {
+    vi.useRealTimers()
+  }
+
+  sender.pushSnapshot(delayedId, 'late-fresh-bot')
+  onRefresh = () => undefined
+  vi.useFakeTimers()
+  try {
+    const next = exportBundle({ sender })
+    await vi.advanceTimersByTimeAsync(3_100)
+    expect(await readSelectedBot(await next)).toBe('late-fresh-bot')
+  } finally {
+    vi.useRealTimers()
+  }
+})

@@ -24,7 +24,7 @@ import {
 import { createShardedWorkspaceStorage } from './workspaceStorage'
 import {
   antigravityHistory, cueHistory, dotHistory, dsBotHistory, geminiWebHistory, grokHistory, harkHistory, hermesHistory, mergeHydratedMessages, orcaHistory,
-  mergeIncomingReply, mergeReplyDelta, museHistory, reconcileOrcaHistory, sameChatMessage
+  mergeIncomingReply, mergeReplyDelta, museHistory, reconcileOrcaHistory, sameChatMessage, type HydratedMergeOptions
 } from './historyNormalizers'
 import { historyRefreshCoordinator, historyScopeKey, type HistoryRefreshReason } from './historyRefresh'
 import { cancelPlatformTurn } from './platformCancel'
@@ -506,7 +506,13 @@ export const useBotStore = create<BotHubState>()(
     return { selection, before, target: { ...bot, activeSessionId: sessionId } }
   }
 
-  const commitHistory = (bot: Bot, selection: symbol, before: ChatMessage[], history: ChatMessage[]) => {
+  const commitHistory = (
+    bot: Bot,
+    selection: symbol,
+    before: ChatMessage[],
+    history: ChatMessage[],
+    mergeOptions?: HydratedMergeOptions
+  ) => {
     if (!isCurrentSession(bot, selection)) return
     historyRefreshCoordinator.markHydrated(bot)
     set((state) => {
@@ -517,7 +523,7 @@ export const useBotStore = create<BotHubState>()(
       transcriptTransitions.delete(bot.id)
       const local = (state.messages[bot.id] ?? []).filter((m) => !previous?.has(m.id))
       return {
-        messages: { ...state.messages, [bot.id]: mergeHydratedMessages(local, history, before) },
+        messages: { ...state.messages, [bot.id]: mergeHydratedMessages(local, history, before, mergeOptions) },
         accounts: applyAccountLive(state.accounts, bot.activeAccountId, 'online', ['offline', 'error'])
       }
     })
@@ -789,13 +795,13 @@ export const useBotStore = create<BotHubState>()(
     await historyRefreshCoordinator.run(historyScopeKey(bot), selection, async () => {
       if (!isCurrent()) return
       const before = get().messages[bot.id] ?? []
-      const applyHydrated = (hydrated: ChatMessage[] | undefined) => {
+      const applyHydrated = (hydrated: ChatMessage[] | undefined, mergeOptions?: HydratedMergeOptions) => {
         if (!hydrated || !isCurrent()) return
         historyRefreshCoordinator.markHydrated(bot)
         set((s) => {
           if (!isCurrent()) return s
           return {
-            messages: { ...s.messages, [bot.id]: mergeHydratedMessages(s.messages[bot.id] ?? [], hydrated, before) },
+            messages: { ...s.messages, [bot.id]: mergeHydratedMessages(s.messages[bot.id] ?? [], hydrated, before, mergeOptions) },
             accounts: applyAccountLive(s.accounts, accountId, 'online', ['offline', 'error'])
           }
         })
@@ -862,7 +868,7 @@ export const useBotStore = create<BotHubState>()(
           case 'meta-muse': {
             if (!bot.activeSessionId || !bridge.muse?.loadSessionHistory) return
             const rows = await bridge.muse.loadSessionHistory(accountId, bot.activeSessionId)
-            applyHydrated(museHistory(rows, bot.id, accountId))
+            applyHydrated(museHistory(rows, bot.id, accountId), { turnMediaDedup: true })
             return
           }
           case 'hark': {
@@ -1860,7 +1866,7 @@ export const useBotStore = create<BotHubState>()(
         .catch((error) => reportHistoryError(target, selection, error))
       if (!rows) return
       if (!isCurrentSession(target, selection)) return
-      commitHistory(target, selection, before, museHistory(rows, botId, bot.activeAccountId))
+      commitHistory(target, selection, before, museHistory(rows, botId, bot.activeAccountId), { turnMediaDedup: true })
     },
 
     startNewMuseSession: async (botId) => {

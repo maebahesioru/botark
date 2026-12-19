@@ -1,8 +1,10 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushWorkspacePersistence, useBotStore } from '@/store/botStore'
 import { mergeIncomingReply, mergeReplyDelta } from '@/store/historyNormalizers'
-import type { ChatMediaPart, ChatMessage } from '@/types'
+import { historyRefreshCoordinator } from '@/store/historyRefresh'
+import type { Bot, ChatMediaPart, ChatMessage } from '@/types'
 import { MediaPreview, getMessageMedia, mediaPreviewLayout } from './MediaPreview'
 import { MessageBubble } from './MessageBubble'
 
@@ -88,5 +90,58 @@ describe('Muse generated image deduplication & card layout (#169)', () => {
       createElement(MessageBubble, { message, isFirstInRun: true, isLastInRun: true })
     )
     expect(html.match(/<img\b/g), html).toHaveLength(1)
+  })
+})
+
+describe('Muse generated image rendering after history rehydration (#173)', () => {
+  afterEach(() => {
+    flushWorkspacePersistence()
+    historyRefreshCoordinator.clear()
+    vi.unstubAllGlobals()
+  })
+
+  it('renders exactly one shrink-wrapped image across both turn bubbles after a history poll', async () => {
+    const bot: Bot = {
+      id: 'bot_muse', name: 'Muse', emoji: '', description: '', platformId: 'meta-muse',
+      groupId: 'g', accountIds: ['acc_muse'], activeAccountId: 'acc_muse', activeSessionId: 'sess_1',
+      memory: [], notes: '', createdAt: 1, unread: 0
+    }
+    const now = Date.now()
+    const card: ChatMediaPart = { kind: 'image', path: PNG_DATA, name: 'puppy.png', mimeType: 'image/png', imageId: 'puppy_1' }
+    useBotStore.setState({
+      bots: [bot],
+      accounts: { acc_muse: { id: 'acc_muse', platformId: 'meta-muse', displayName: 'Muse', handle: '', status: 'online' } },
+      messages: {
+        [bot.id]: [
+          { id: 'muse_user_u1', botId: bot.id, accountId: 'acc_muse', role: 'user', text: '生成一只小狗在草坪上的图片', createdAt: now, delivery: 'sent' },
+          { id: 'muse_native_a1', botId: bot.id, accountId: 'acc_muse', role: 'bot', text: '生成好了，Magic。', createdAt: now + 100 },
+          { id: 'muse_native_a2', botId: bot.id, accountId: 'acc_muse', role: 'bot', text: '小狗在草坪上', createdAt: now + 200, media: [card] }
+        ]
+      },
+      selectedBotId: bot.id
+    })
+    const renderBubbles = () => (useBotStore.getState().messages[bot.id] ?? [])
+      .filter((m) => m.role === 'bot')
+      .map((m) => renderToStaticMarkup(createElement(MessageBubble, { bot, message: m, isFirstInRun: true, isLastInRun: true })))
+
+    const beforePoll = renderBubbles()
+    expect(beforePoll.join('').match(/<img\b/g)).toHaveLength(1)
+
+    vi.stubGlobal('window', {
+      electron: {
+        muse: {
+          loadSessionHistory: vi.fn().mockResolvedValue([
+            { id: 'muse_user_u1', role: 'user', text: '生成一只小狗在草坪上的图片', createdAt: now },
+            { id: 'muse_native_a1', role: 'bot', text: '生成好了，Magic。', createdAt: now + 100, media: [card] },
+            { id: 'muse_native_a2', role: 'bot', text: '小狗在草坪上', createdAt: now + 200 }
+          ])
+        }
+      }
+    })
+    await useBotStore.getState().refreshBotHistory(bot.id, { reason: 'poll' })
+
+    const afterPoll = renderBubbles()
+    expect(afterPoll.join('').match(/<img\b/g)).toHaveLength(1)
+    expect(afterPoll.join('')).toContain('w-fit max-w-[78%]')
   })
 })

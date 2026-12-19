@@ -1,15 +1,42 @@
-import { usePrefsStore } from '@/store/prefsStore'
+import { usePrefsStore, type Locale } from '@/store/prefsStore'
 import { desktopNotices } from './desktopNotices'
 import { JA } from '@shared/i18n.ja'
 import { ES } from '@shared/i18n.es'
+import { KO } from '@shared/i18n.ko'
+
+function fillSlots(text: string, values?: readonly unknown[]): string {
+  return values ? text.replace(/\{(\d+)\}/g, (part, i: string) => (
+    Object.hasOwn(values, i) ? String(values[Number(i)]) : part
+  )) : text
+}
+
+function englishDictionary(locale: Locale, en: string): string | undefined {
+  if (locale === 'ja') return JA[en]
+  if (locale === 'es') return ES[en]
+  if (locale === 'ko') return KO[en]
+  return undefined
+}
 
 /** Localize legacy BotArk-owned text. Never translate user chat or provider pages. */
 export function desktopCopy(zh: string, en: string, values?: unknown[]): string {
   const locale = usePrefsStore.getState().locale
-  const text = locale === 'zh' ? zh : locale === 'ja' ? (JA[en] ?? en) : locale === 'es' ? (ES[en] ?? en) : en
-  return values ? text.replace(/\{(\d+)\}/g, (part, i: string) => (
-    Object.hasOwn(values, i) ? String(values[Number(i)]) : part
-  )) : text
+  const text = locale === 'zh' ? zh : (englishDictionary(locale, en) ?? en)
+  return fillSlots(text, values)
+}
+
+/**
+ * Pair of Chinese and English copy. Japanese and Spanish use their dictionaries
+ * when the English string is a known key, and otherwise keep the Chinese copy.
+ * Korean uses the Korean dictionary and falls back to English.
+ */
+export function desktopPair(zh: string, en: string, values?: readonly unknown[]): string {
+  const locale = usePrefsStore.getState().locale
+  const text = locale === 'en'
+    ? en
+    : locale === 'ko'
+      ? (KO[en] ?? en)
+      : (englishDictionary(locale, en) ?? zh)
+  return fillSlots(text, values)
 }
 
 
@@ -39,14 +66,14 @@ export function desktopNotice(value: string | null | undefined): string | null |
   if (!value || noticeLocale === 'zh' || !/\p{Script=Han}/u.test(value)) return value
   const diagnostic = value.replace(/^Error invoking remote method ['"](?:botark|bothub):[^'"]+['"]:\s*(?:Error:\s*)?/, '')
   const exact = Object.hasOwn(desktopNotices, diagnostic) ? desktopNotices[diagnostic] : undefined
-  if (exact) return noticeLocale === 'ja' ? (JA[exact] ?? exact) : noticeLocale === 'es' ? (ES[exact] ?? exact) : exact
+  if (exact) return englishDictionary(noticeLocale, exact) ?? exact
   if (diagnostic.length > 1800) return value
   for (const { regex, slots, en } of noticePatterns) {
     const matched = regex.exec(diagnostic)
     if (!matched) continue
     const args: string[] = []
     slots.forEach((slot, i) => { args[slot] = matched[i + 1] ?? '' })
-    const template = noticeLocale === 'ja' ? (JA[en] ?? en) : noticeLocale === 'es' ? (ES[en] ?? en) : en
+    const template = englishDictionary(noticeLocale, en) ?? en
     return template.replace(numericSlot, (part, i: string) => args[Number(i)] ?? part)
   }
   return value

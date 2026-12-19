@@ -1,4 +1,4 @@
-import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
+import { desktopNotice, desktopPair, useDesktopLocale } from '@/lib/desktopCopy'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -171,7 +171,7 @@ function McpServerFormDialog({
   ) => Promise<void>
 }) {
   useDesktopLocale()
-  const L = (zh: string, en: string) => desktopCopy(zh, en)
+  const L = desktopPair
 
   const isEdit = Boolean(initialServer)
   const [name, setName] = useState('')
@@ -482,7 +482,7 @@ function McpPasteJsonDialog({
   onImportJson: (rawJson: string, targetScope: McpConfigScope, autoStart: boolean) => Promise<void>
 }) {
   useDesktopLocale()
-  const L = (zh: string, en: string) => desktopCopy(zh, en)
+  const L = desktopPair
   const [rawJson, setRawJson] = useState('')
   const [targetScope, setTargetScope] = useState<McpConfigScope>('scope')
   const [autoStart, setAutoStart] = useState(true)
@@ -576,7 +576,7 @@ function McpToolForm({ externalTools, active, busy, onRun }: {
   busy: boolean
   onRun: (name: string, collectArgs: () => Record<string, unknown>) => Promise<void>
 }) {
-  const L = (zh: string, en: string) => desktopCopy(zh, en)
+  const L = desktopPair
   const [mcpTool, setMcpTool] = useState(externalTools[0]?.name ?? '')
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({})
   const [rawJsonMode, setRawJsonMode] = useState(false)
@@ -604,12 +604,12 @@ function McpToolForm({ externalTools, active, busy, onRun }: {
         for (const f of scalarFields) {
           const raw = (fieldValues[f.key] ?? '').trim()
           if (!raw) {
-            if (f.required) throw new Error(L(`请填写 ${f.key}`, `${f.key} is required`))
+            if (f.required) throw new Error(L('请填写 {0}', '{0} is required', [f.key]))
             continue
           }
           if (f.type === 'number' || f.type === 'integer') {
             const num = Number(raw)
-            if (Number.isNaN(num)) throw new Error(L(`${f.key} 需为数字`, `${f.key} must be a number`))
+            if (Number.isNaN(num)) throw new Error(L('{0} 需为数字', '{0} must be a number', [f.key]))
             parsedArgs[f.key] = num
           } else if (f.type === 'boolean') {
             parsedArgs[f.key] = raw === 'true' || raw === '1'
@@ -719,7 +719,7 @@ function WorkspaceStudioBody({
   onModalOpenChange?: (open: boolean) => void
 }) {
   useDesktopLocale()
-  const L = (zh: string, en: string) => desktopCopy(zh, en)
+  const L = desktopPair
 
   const bridge = getBridge()?.workspace
   const [tab, setTab] = useState<StudioTab>('file')
@@ -828,7 +828,7 @@ function WorkspaceStudioBody({
       if (count > 0) {
         hasUserSwitchedTabRef.current = true
         setTab('mcp')
-        setHint(L(`已导入 ${count} 个 MCP 服务`, `Imported ${count} MCP server(s)`))
+        setHint(L('已导入 {0} 个 MCP 服务', 'Imported {0} MCP server(s)', [count]))
       } else {
         setError(L('未发现可导入的 MCP 服务配置', 'No importable MCP servers found'))
       }
@@ -868,8 +868,8 @@ function WorkspaceStudioBody({
       setTab('mcp')
       setHint(
         options.autoStart
-          ? L(`已保存并启动「${payload.name}」`, `Saved & started "${payload.name}"`)
-          : L(`已保存「${payload.name}」`, `Saved "${payload.name}"`)
+          ? L('已保存并启动「{0}」', 'Saved & started "{0}"', [payload.name])
+          : L('已保存「{0}」', 'Saved "{0}"', [payload.name])
       )
     } catch (e) {
       const refreshed = await bridge.manage(scope, { op: 'status' }).catch(() => undefined)
@@ -899,7 +899,7 @@ function WorkspaceStudioBody({
       hasUserSwitchedTabRef.current = true
       setTab('mcp')
       const count = next.importedCount ?? 0
-      setHint(L(`已导入 ${count} 个 MCP 服务`, `Imported ${count} MCP server(s)`))
+      setHint(L('已导入 {0} 个 MCP 服务', 'Imported {0} MCP server(s)', [count]))
     } catch (e) {
       const refreshed = await bridge.manage(scope, { op: 'status' }).catch(() => undefined)
       if (refreshed) publishState(refreshed)
@@ -1260,7 +1260,7 @@ function WorkspaceStudioBody({
                             onClick={() =>
                               void manage(
                                 { op: 'restart', server: srv.name, targetScope: srv.scope },
-                                () => setHint(L(`已重启「${srv.name}」`, `Restarted "${srv.name}"`))
+                                () => setHint(L('已重启「{0}」', 'Restarted "{0}"', [srv.name]))
                               )
                             }
                             className="press-icon grid size-6 place-items-center rounded-full text-ink-muted hover:bg-hover hover:text-ink"
@@ -1290,7 +1290,7 @@ function WorkspaceStudioBody({
                               setConfirmDelete(null)
                               void manage(
                                 { op: 'remove', server: srv.name, targetScope: srv.scope },
-                                () => setHint(L(`已移除「${srv.name}」`, `Removed "${srv.name}"`))
+                                () => setHint(L('已移除「{0}」', 'Removed "{0}"', [srv.name]))
                               )
                             }}
                             className="h-5.5 px-1.5 text-[10px]"
@@ -1378,7 +1378,7 @@ export function WorkspaceTools({
   hermesAccount,
   variant = 'popover'
 }: WorkspaceToolsProps) {
-  const L = (zh: string, en: string) => desktopCopy(zh, en)
+  const L = desktopPair
 
   const bridge = getBridge()?.workspace
   const [open, setOpen] = useState(false)
@@ -1482,7 +1482,7 @@ export function WorkspaceTools({
         `Workspace: ${state.directory}${totalCount ? ` · ${runningCount}/${totalCount} MCP` : ''}`
       )
     : runningCount > 0
-      ? L(`MCP：${runningCount}/${totalCount} 运行中`, `MCP: ${runningCount}/${totalCount} running`)
+          ? L('MCP：{0}/{1} 运行中', 'MCP: {0}/{1} running', [runningCount, totalCount])
       : L('本地工作区', 'Local Workspace')
 
   return (

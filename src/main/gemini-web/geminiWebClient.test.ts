@@ -354,6 +354,95 @@ describe('Gemini Web StreamGenerate turns', () => {
     expect(last).toMatchObject({ done: true, text: 'Recovered reply', sessionId: 'c_rec1234567890' })
     expect(last && 'error' in last ? last.error : undefined).toBeUndefined()
   })
+
+  it('reuses the streamed rc_ replyId when history recovery finishes an interrupted rc_ chunk', async () => {
+    const convHtml = `<!doctype html><html><script>WIZ_global_data = {"SNlM0e":"tok"};</script>
+      <script>AF_initDataCallback({key: 'ds:1', data:[null, [[["r_u1", ["Recover rc"], null, [1700000000, 0]], [["rc_streamed", ["Full recovered reply"], null, [1700000001, 0]]]]]]});</script></html>`
+    fetchRpc.mockResolvedValueOnce(htmlResponse(APP_HTML))
+    fetchRpc.mockResolvedValueOnce(streamResponse([
+      ")]}'\n\n" + wrb('hNvQHb', [[[['c_rcrec12345678', 'r_u1', 'rc_streamed']], ['Full rec']]])
+    ], { failAfterFirst: true }))
+    fetchRpc.mockResolvedValueOnce(htmlResponse(convHtml, `${GEMINI_WEB_ORIGIN}/app/rcrec12345678`))
+
+    const events: GeminiWebTurnEvent[] = []
+    await sendAndStreamGeminiWebMessage({
+      accountId: 'acct',
+      conversationId: 'bot-1',
+      clientMessageId: 'msg-rc-rec',
+      text: 'Recover rc',
+      onEvent: (e) => events.push(e)
+    })
+    await vi.waitFor(() => expect(events.some((e) => e.type === 'stream' && e.done)).toBe(true))
+
+    const streams = events.filter((e) => e.type === 'stream')
+    expect(streams).toHaveLength(2)
+    expect(streams.map((e) => e.replyId)).toEqual(['geminiweb_rc_streamed', 'geminiweb_rc_streamed'])
+    expect(streams.at(-1)).toMatchObject({ done: true, text: 'Full recovered reply' })
+  })
+
+  it('reuses the fallback replyId when history recovery finishes an interrupted anonymous chunk', async () => {
+    const convHtml = `<!doctype html><html><script>WIZ_global_data = {"SNlM0e":"tok"};</script>
+      <script>AF_initDataCallback({key: 'ds:1', data:[null, [[["r_u1", ["Recover anon"], null, [1700000000, 0]], [["rc_recovered", ["First full recovered reply"], null, [1700000001, 0]]]]]]});</script></html>`
+    fetchRpc.mockResolvedValueOnce(htmlResponse(APP_HTML))
+    fetchRpc.mockResolvedValueOnce(streamResponse([
+      ")]}'\n\n" + wrb('hNvQHb', [[[['c_anonrec123456', 'r_u1', null], ['First ']]]])
+    ], { failAfterFirst: true }))
+    fetchRpc.mockResolvedValueOnce(htmlResponse(convHtml, `${GEMINI_WEB_ORIGIN}/app/anonrec123456`))
+
+    const events: GeminiWebTurnEvent[] = []
+    await sendAndStreamGeminiWebMessage({
+      accountId: 'acct',
+      conversationId: 'bot-1',
+      clientMessageId: 'msg-anon-rec',
+      text: 'Recover anon',
+      onEvent: (e) => events.push(e)
+    })
+    await vi.waitFor(() => expect(events.some((e) => e.type === 'stream' && e.done)).toBe(true))
+
+    const streams = events.filter((e) => e.type === 'stream')
+    expect(streams).toHaveLength(2)
+    expect(streams.map((e) => e.replyId)).toEqual(['geminiweb_reply_msg-anon-rec', 'geminiweb_reply_msg-anon-rec'])
+    expect(streams.at(-1)).toMatchObject({ done: true, text: 'First full recovered reply' })
+  })
+
+  it('streams the full reply under one replyId and threads the real rc_ cursor when candidate IDs arrive late', async () => {
+    fetchRpc.mockResolvedValueOnce(htmlResponse(APP_HTML))
+    fetchRpc.mockResolvedValueOnce(streamResponse([
+      ")]}'\n\n" + wrb('hNvQHb', [[[['c_late123456789', 'r_late', null], ['First ']]]]),
+      wrb('hNvQHb', [[[['c_late123456789', 'r_late', 'rc_late'], ['First second third']]]])
+    ]))
+
+    const events: GeminiWebTurnEvent[] = []
+    await sendAndStreamGeminiWebMessage({
+      accountId: 'acct',
+      conversationId: 'bot-1',
+      clientMessageId: 'msg-late',
+      text: 'Hi',
+      onEvent: (e) => events.push(e)
+    })
+    await vi.waitFor(() => expect(events.some((e) => e.type === 'stream' && e.done)).toBe(true))
+
+    const streams = events.filter((e) => e.type === 'stream')
+    expect(streams.at(-1)).toMatchObject({ done: true, text: 'First second third' })
+    expect(new Set(streams.map((e) => e.replyId)).size).toBe(1)
+
+    fetchRpc.mockResolvedValueOnce(streamResponse([
+      ")]}'\n\n" + wrb('hNvQHb', [[[['c_late123456789', 'r_next', 'rc_next'], ['Follow-up']]]])
+    ]))
+    const followEvents: GeminiWebTurnEvent[] = []
+    await sendAndStreamGeminiWebMessage({
+      accountId: 'acct',
+      conversationId: 'bot-1',
+      sessionId: 'c_late123456789',
+      clientMessageId: 'msg-late-2',
+      text: 'Next',
+      onEvent: (e) => followEvents.push(e)
+    })
+    await vi.waitFor(() => expect(followEvents.some((e) => e.type === 'stream' && e.done)).toBe(true))
+    const [, followReq] = fetchRpc.mock.lastCall!
+    const freq = JSON.parse(new URLSearchParams(String(followReq.body)).get('f.req')!)
+    expect(JSON.parse(freq[1])[2].slice(0, 3)).toEqual(['c_late123456789', 'r_late', 'rc_late'])
+  })
 })
 
 describe('PR #146 review regressions (client & IPC)', () => {

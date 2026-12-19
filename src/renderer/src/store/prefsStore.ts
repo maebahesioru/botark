@@ -1,4 +1,4 @@
-import type { DisplayLocale } from '@shared/displayLocale'
+import { resolveDisplayLocale, type DisplayLocale } from '@shared/displayLocale'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
@@ -14,11 +14,7 @@ interface PrefsState {
 
 /** Match the first supported system language; keep English as the fallback. */
 export function resolveInitialLocale(preferredLanguages: readonly string[]): Locale {
-  for (const tag of preferredLanguages) {
-    const language = tag.split(/[-_]/)[0]?.toLowerCase()
-    if (language === 'en' || language === 'zh' || language === 'ja' || language === 'es') return language
-  }
-  return 'en'
+  return resolveDisplayLocale(preferredLanguages)
 }
 
 /** Persist an explicit language selection without changing existing preferences. */
@@ -56,7 +52,7 @@ export function startPrefsSync(): () => void {
   const apply = () => {
     const { theme, locale } = usePrefsStore.getState()
     root.dataset.theme = resolve(theme)
-    root.lang = locale === 'zh' ? 'zh-CN' : locale === 'ja' ? 'ja' : locale === 'es' ? 'es-ES' : 'en'
+    root.lang = locale === 'zh' ? 'zh-CN' : locale === 'ja' ? 'ja' : locale === 'es' ? 'es-ES' : locale === 'ko' ? 'ko' : 'en'
     syncLocale(locale)
   }
   apply()

@@ -30,6 +30,11 @@ describe('macOS Settings command', () => {
     expect(submenu).toEqual(expect.arrayContaining([expect.objectContaining({ label: 'Ajustes…' })]))
   })
 
+  it('provides the Korean label for a Korean macOS locale', () => {
+    const submenu = settingsMenuTemplate('BotArk', vi.fn(), 'ko-KR')[0]?.submenu
+    expect(submenu).toEqual(expect.arrayContaining([expect.objectContaining({ label: '설정…' })]))
+  })
+
   it('opens once after the new or reloaded renderer is ready', () => {
     const send = vi.fn()
     const queue = createSettingsRequestQueue(send)
