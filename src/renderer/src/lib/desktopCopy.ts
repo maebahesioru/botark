@@ -57,18 +57,32 @@ export function desktopNotice(value: string | undefined): string | undefined
 export function desktopNotice(value: string | null | undefined): string | null | undefined
 export function desktopNotice(value: string | null | undefined): string | null | undefined {
   const noticeLocale = usePrefsStore.getState().locale
-  if (!value || noticeLocale === 'zh' || !/\p{Script=Han}/u.test(value)) return value
+  if (!value || noticeLocale === 'zh') return value
   const diagnostic = value.replace(/^Error invoking remote method ['"](?:botark|bothub):[^'"]+['"]:\s*(?:Error:\s*)?/, '')
-  const exact = Object.hasOwn(desktopNotices, diagnostic) ? desktopNotices[diagnostic] : undefined
-  if (exact) return englishDictionary(noticeLocale, exact) ?? exact
-  if (diagnostic.length > 1800) return value
-  for (const { regex, slots, en } of noticePatterns) {
-    const matched = regex.exec(diagnostic)
-    if (!matched) continue
-    const args: string[] = []
-    slots.forEach((slot, i) => { args[slot] = matched[i + 1] ?? '' })
-    const template = englishDictionary(noticeLocale, en) ?? en
-    return template.replace(numericSlot, (part, i: string) => args[Number(i)] ?? part)
+  if (/\p{Script=Han}/u.test(value)) {
+    const exact = Object.hasOwn(desktopNotices, diagnostic) ? desktopNotices[diagnostic] : undefined
+    if (exact) return englishDictionary(noticeLocale, exact) ?? exact
+    if (diagnostic.length > 1800) return value
+    for (const { regex, slots, en } of noticePatterns) {
+      const matched = regex.exec(diagnostic)
+      if (!matched) continue
+      const args: string[] = []
+      slots.forEach((slot, i) => { args[slot] = matched[i + 1] ?? '' })
+      const template = englishDictionary(noticeLocale, en) ?? en
+      return template.replace(numericSlot, (part, i: string) => args[Number(i)] ?? part)
+    }
+    return value
+  }
+  // Electron net/fetch failures surface as "ERR_FAILED (-2) loading 'https://…'" strings
+  // (usually wrapped in "Error invoking remote method …"), even when they have no CJK text.
+  const loadFailure = /^ERR_[A-Z_]+(?:\s*\(-?\d+\))?\s+loading ['"]([^'"]+)['"]/i.exec(diagnostic.trim())
+  if (loadFailure) {
+    let target = loadFailure[1]
+    try { target = new URL(target).host || target } catch { /* keep the raw target */ }
+    const template =
+      englishDictionary(noticeLocale, 'Couldn’t load {0}. Check your network or proxy, then try again.') ??
+      'Couldn’t load {0}. Check your network or proxy, then try again.'
+    return template.replace('{0}', target)
   }
   return value
 }

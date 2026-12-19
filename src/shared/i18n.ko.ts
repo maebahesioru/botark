@@ -2434,4 +2434,5 @@ export const KO: Record<string, string> = {
   "Section name for {name}": "섹션 이름: {name}",
   "The view got stuck updating in a loop (React #185). Press Retry to recover.": "화면 업데이트가 반복에 빠졌어요(React #185). 재시도를 누르면 복구돼요.",
   "The view hit a rendering error (React #{0}). Press Retry to recover.": "화면을 그리다 오류가 났어요(React #{0}). 재시도를 누르면 복구돼요.",
+  "Couldn’t load {0}. Check your network or proxy, then try again.": "불러오지 못했어요({0}). 네트워크나 프록시를 확인한 뒤 다시 시도하세요.",
 }

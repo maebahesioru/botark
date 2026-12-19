@@ -16,6 +16,13 @@ describe('desktop localization', () => {
     expect(desktopCopy('打开 {0}', 'Open {0}', ['文件 & notes'])).toBe('Open 文件 & notes')
     expect(desktopNotice('这个任意文本应保持不变')).toBe('这个任意文本应保持不变')
   })
+  it('localizes Electron remote-method load failures for ja', () => {
+    usePrefsStore.getState().setLocale('ja')
+    const raw = "Error invoking remote method 'bothub:dot:open-login': Error: ERR_FAILED (-2) loading 'https://chatgpt.com/dots'"
+    expect(desktopNotice(raw)).toBe('読み込めませんでした（chatgpt.com）。ネットワークかプロキシを確認して再試行してください。')
+    expect(desktopNotice('该账号当前套餐未开通 Dot (/backend-api/tbo 404)，请选用 promax / pro / team 账号')).toContain('Dot')
+  })
+
   it('translates known diagnostics only when English is selected', () => {
     const original = '已送达，但没有收到回复'
     usePrefsStore.getState().setLocale('en')
