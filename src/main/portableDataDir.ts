@@ -72,11 +72,16 @@ function findPortableCandidate(context: UserDataDirContext): string | null {
   const portableExeDir = context.env['PORTABLE_EXECUTABLE_DIR']?.trim()
   if (portableExeDir) return join(resolve(portableExeDir), PORTABLE_DATA_DIRNAME)
 
+  // Linux AppImage mounts its squashfs payload under /tmp/.mount_... and sets
+  // APPIMAGE to the absolute path of the original .AppImage file.
+  const appImagePath = context.platform === 'linux' ? context.env['APPIMAGE']?.trim() : undefined
   const anchorDir = context.platform === 'darwin'
     ? macAppParentDir(context.execPath)
-    : context.exePath
-      ? dirname(context.exePath)
-      : null
+    : appImagePath
+      ? dirname(resolve(appImagePath))
+      : context.exePath
+        ? dirname(context.exePath)
+        : null
   if (!anchorDir) return null
 
   const dataDir = join(anchorDir, PORTABLE_DATA_DIRNAME)

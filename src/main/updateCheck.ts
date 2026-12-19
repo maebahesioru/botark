@@ -45,3 +45,18 @@ export function checkFailedMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error)
   return /timeout|aborted/i.test(raw) ? '检查更新超时，请检查网络后重试' : `检查更新失败：${raw}`
 }
+
+/**
+ * Whether `electron-updater` can replace the running packaged binary in place.
+ * On Linux only AppImage builds (which set `APPIMAGE`) support self-update;
+ * system packages such as `.deb` must fall back to opening the release page.
+ */
+export function canPlatformAutoInstall(
+  platform: NodeJS.Platform,
+  env: Readonly<Record<string, string | undefined>>,
+  macCodeSigned: boolean
+): boolean {
+  if (platform === 'darwin') return macCodeSigned
+  if (platform === 'linux') return Boolean(env['APPIMAGE']?.trim())
+  return true
+}

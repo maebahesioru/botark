@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { autoUpdater, type UpdateInfo } from 'electron-updater'
 import { UPDATE_CHANNELS, type UpdateStatusEvent } from '@shared/ipc'
-import { checkFailedMessage, interpretLatestRelease } from './updateCheck'
+import { checkFailedMessage, interpretLatestRelease, canPlatformAutoInstall } from './updateCheck'
 import { inspectMacCodeSignature } from './securityVault'
 
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000
@@ -29,13 +29,15 @@ const SIGNING_ERROR = /ShipIt|code signature|代码不含资源|did not pass val
  * ShipIt (Squirrel.Mac) requires a valid Developer ID Application signature on macOS.
  * Unsigned/ad-hoc builds fall back to opening the GitHub Release download page;
  * Developer ID signed + notarized builds support native Squirrel auto-install.
+ * On Linux, only AppImage builds (which define `APPIMAGE`) support in-place updates;
+ * `.deb` and other non-AppImage installs fall back to the release page.
  */
 async function canAutoInstall(): Promise<boolean> {
   if (!app.isPackaged) return false
-  if (process.platform === 'darwin') {
-    return (await inspectMacCodeSignature()).codeSigned
-  }
-  return true
+  const macCodeSigned = process.platform === 'darwin'
+    ? (await inspectMacCodeSignature()).codeSigned
+    : false
+  return canPlatformAutoInstall(process.platform, process.env, macCodeSigned)
 }
 
 function hasAppUpdateConfig(): boolean {

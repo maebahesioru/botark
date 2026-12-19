@@ -292,4 +292,70 @@ describe('resolveUserDataDir', () => {
 
     expect(readdirSync(join(portableExeDir, 'BotArkData'))).toEqual([])
   })
+
+  it('uses an existing BotArkData folder next to APPIMAGE on Linux', () => {
+    const appImageDir = join(root, 'Apps')
+    const dataDir = join(appImageDir, 'BotArkData')
+    const mountDir = join(root, 'mount', 'botark')
+    mkdirSync(dataDir, { recursive: true })
+    mkdirSync(mountDir, { recursive: true })
+    writeFileSync(join(mountDir, '.botark-portable'), '')
+
+    const result = resolveUserDataDir(makeContext({
+      platform: 'linux',
+      env: { APPIMAGE: join(appImageDir, 'BotArk.AppImage') },
+      exePath: join(mountDir, 'botark')
+    }))
+
+    expect(result).toEqual({ source: 'portable', dir: dataDir })
+  })
+
+  it('creates BotArkData next to APPIMAGE on Linux when a .botark-portable marker exists', () => {
+    const appImageDir = join(root, 'Apps')
+    mkdirSync(appImageDir)
+    writeFileSync(join(appImageDir, '.botark-portable'), '')
+
+    const result = resolveUserDataDir(makeContext({
+      platform: 'linux',
+      env: { APPIMAGE: join(appImageDir, 'BotArk.AppImage') },
+      exePath: join(root, 'mount', 'botark')
+    }))
+
+    expect(result).toEqual({ source: 'portable', dir: join(appImageDir, 'BotArkData') })
+    expect(existsSync(join(appImageDir, 'BotArkData'))).toBe(true)
+  })
+
+  it('stays on default userData for Linux AppImage without marker or BotArkData folder', () => {
+    const appImageDir = join(root, 'Apps')
+    mkdirSync(appImageDir)
+    const ctx = makeContext({
+      platform: 'linux',
+      env: { APPIMAGE: join(appImageDir, 'BotArk.AppImage') },
+      exePath: join(root, 'mount', 'botark')
+    })
+
+    expect(resolveUserDataDir(ctx)).toEqual({
+      source: 'default',
+      dir: ctx.defaultUserDataPath
+    })
+  })
+
+  it('falls back to exePath when APPIMAGE is blank on Linux or when platform is not Linux', () => {
+    const exeDir = join(root, 'bin')
+    const appImageDir = join(root, 'Apps')
+    mkdirSync(join(exeDir, 'BotArkData'), { recursive: true })
+    mkdirSync(join(appImageDir, 'BotArkData'), { recursive: true })
+
+    expect(resolveUserDataDir(makeContext({
+      platform: 'linux',
+      env: { APPIMAGE: '   ' },
+      exePath: join(exeDir, 'botark')
+    }))).toEqual({ source: 'portable', dir: join(exeDir, 'BotArkData') })
+
+    expect(resolveUserDataDir(makeContext({
+      platform: 'win32',
+      env: { APPIMAGE: join(appImageDir, 'BotArk.AppImage') },
+      exePath: join(exeDir, 'BotArk.exe')
+    }))).toEqual({ source: 'portable', dir: join(exeDir, 'BotArkData') })
+  })
 })
