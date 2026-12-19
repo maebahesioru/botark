@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { desktopCopy } from '@/lib/desktopCopy'
 import { persist } from 'zustand/middleware'
 import { adapterRegistry } from '@adapters/registry'
 import { AdapterError, type ConnectionStatus, type IncomingMessage, type SendReceipt } from '@adapters/types'
@@ -251,7 +252,7 @@ export function setRoomAdministrator(botId: string, enabled: boolean) {
   if (!enabled || !owner || !supportsCollabRooms(owner.platformId)) return
   const members = [owner, ...bots.filter((b) => b !== owner && supportsCollabRooms(b.platformId))].map(initialMember)
   const room: CollabRoom = {
-    id: createId('room'), title: owner.name + ' · 管理员调度', coordinatorId: owner.id,
+    id: createId('room'), title: owner.name + desktopCopy(' · 管理员调度', ' · Admin-managed'), coordinatorId: owner.id,
     members: reconcileRoomMemberList(members, bots, accounts).members,
     messages: [], brief: '', mode: 'auto', limit: 8, createdAt: Date.now()
   }
