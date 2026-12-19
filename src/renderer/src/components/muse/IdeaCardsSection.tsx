@@ -61,7 +61,7 @@ export function IdeaCardsSection({ accountId }: { accountId: string }) {
   const [loading, setLoading] = useState(false)
   const [busyId, setBusyId] = useState<string>()
   const [error, setError] = useState<string>()
-  const [unavailable, setUnavailable] = useState(false)
+  const [, setUnavailable] = useState(false)
 
   const refresh = useCallback(async () => {
     const muse = getBridge()?.muse
@@ -102,8 +102,6 @@ export function IdeaCardsSection({ accountId }: { accountId: string }) {
       setBusyId(undefined)
     }
   }
-
-  if (unavailable || (cards.length === 0 && !loading && !error)) return null
 
   return (
     <Section
