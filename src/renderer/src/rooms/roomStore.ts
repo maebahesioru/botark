@@ -332,8 +332,8 @@ export function appendSpontaneousBotMessage(botId: string, text: string, refId?:
     if (!member) continue
     // Skip if the same bot text is already among the latest room posts (live vs history double delivery).
     if (room.messages.slice(-5).some((m) => m.authorBotId === botId && m.text.trim() === body)) continue
-    const post = { id: createId('post'), author: member.name, authorBotId: botId, text: body, createdAt: Date.now() }
-    update(room.id, (r) => ({ ...r, messages: [...r.messages, post] }))
+    // Post through the normal room pipeline so the room turn fires (coordinator / @mentions / auto first member).
+    void submitBrief(room.id, body, { author: member.name, messageId: createId('post') })
   }
 }
 
