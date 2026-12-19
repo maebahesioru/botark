@@ -1719,20 +1719,44 @@ export async function watchHarkConversationSync(
         activeHarkWatches.claim(accountId, watchToken, id)
       }
     }
-    const candidate = targetId === undefined ? undefined : syncState.messages.get(targetId)
-    if (hasPayloadOrActivity(candidate) && /^(assistant|bot|hark)$/i.test(candidate.role)) {
+    let candidate: HarkChatMessage | undefined = targetId === undefined ? undefined : syncState.messages.get(targetId)
+    for (let guard = 0; guard < 8; guard++) {
+      if (!candidate || !hasPayloadOrActivity(candidate) || !/^(assistant|bot|hark)$/i.test(candidate.role)) break
       const outcome = harkReplyOutcome(candidate)
-      if (outcome) {
-        result.outcome = outcome
-        if (outcome === 'completed') {
-          result.reply = candidate
-          opts.onUpdate?.(candidate, syncState, true)
-        } else {
-          result.error = candidate.error ?? candidate.jobStatus
+      if (!outcome) break
+      // Hark sometimes completes an empty placeholder assistant message first and
+      // delivers the actual text in a following assistant message (same turn).
+      const blankCompleted = outcome === 'completed' && !candidate.content.trim() &&
+        !candidate.toolCalls?.length && !candidate.actions?.length && !candidate.artifacts?.length
+      if (blankCompleted) {
+        afterIds.add(candidate.id)
+        targetId = undefined
+        const claimed = activeHarkWatches.claimedByOthers(accountId, watchToken)
+        const nextId = syncState.order.findLast((id) => {
+          const message = syncState.messages.get(id)
+          return !afterIds.has(id) && !claimed.has(id) && hasPayloadOrActivity(message) &&
+            /^(assistant|bot|hark)$/i.test(message.role)
+        })
+        if (nextId) {
+          targetId = nextId
+          activeHarkWatches.claim(accountId, watchToken, nextId)
+          candidate = syncState.messages.get(nextId)
+          continue
         }
-        ac.abort()
-        return
+        candidate = undefined
+        break
       }
+      result.outcome = outcome
+      if (outcome === 'completed') {
+        result.reply = candidate
+        opts.onUpdate?.(candidate, syncState, true)
+      } else {
+        result.error = candidate.error ?? candidate.jobStatus
+      }
+      ac.abort()
+      return
+    }
+    if (candidate && hasPayloadOrActivity(candidate) && /^(assistant|bot|hark)$/i.test(candidate.role)) {
       // A first poll snapshot can lag behind the last SSE patch.
       if (usingPoll && candidate.content.length < lastText.length && lastText.startsWith(candidate.content)) {
         opts.onUpdate?.({ ...candidate, content: lastText }, syncState, false)
