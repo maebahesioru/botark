@@ -310,6 +310,19 @@ const runs = new Map<string, {
 const activeAccounts = new Set<string>()
 const roomById = (id: string) => useRooms.getState().rooms.find((r) => r.id === id)
 
+/** Append a bot-initiated message (not a room turn reply) to every room the bot belongs to. */
+export function appendSpontaneousBotMessage(botId: string, text: string): void {
+  const body = text.trim()
+  if (!body) return
+  const state = useRooms.getState()
+  for (const room of state.rooms) {
+    const member = room.members.find((m) => m.botId === botId)
+    if (!member) continue
+    const post = { id: createId('post'), author: member.name, authorBotId: botId, text: body, createdAt: Date.now() }
+    update(room.id, (r) => ({ ...r, messages: [...r.messages, post] }))
+  }
+}
+
 export const roomRunFinished = (id: string) => runs.get(id)?.finished
 
 export function roomSlackDestination(room: CollabRoom): SlackDestination | undefined {
