@@ -2428,4 +2428,6 @@ export const JA: Record<string, string> = {
   "Workspace ready. You can start chatting.": "ワークスペースの準備ができました。会話を始められます。",
   "Workspace tool": "ワークスペースツール",
   "tools": "個のツール",
+  "Organize bots into sidebar sections. Local to this workspace.": "ボットをサイドバーのセクションに整理します。このワークスペース内だけに適用されます。",
+  "Section name for {name}": "セクション名：{name}",
 }

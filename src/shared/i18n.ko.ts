@@ -2430,4 +2430,6 @@ export const KO: Record<string, string> = {
   "Bound directory: {0}": "연결한 디렉터리: {0}",
   "{0} encrypted": "암호화된 항목 {0}개",
   "Saved encrypted: {0}": "암호화해 저장함: {0}",
+  "Organize bots into sidebar sections. Local to this workspace.": "봇을 사이드바 섹션으로 정리해요. 이 워크스페이스에만 적용돼요.",
+  "Section name for {name}": "섹션 이름: {name}",
 }

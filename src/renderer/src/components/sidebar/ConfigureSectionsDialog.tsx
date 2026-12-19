@@ -6,6 +6,14 @@ import { IconButton } from '@/components/ui/IconButton'
 import { useBotStore } from '@/store/botStore'
 import { t } from '@/lib/i18n'
 
+/** Show localized built-in section names without changing stored values. */
+function sectionDisplayName(name: string): string {
+  if (name === 'Workspace') return t('Workspace')
+  if (name === 'New section') return t('New section')
+  if (name.startsWith('New section ')) return t('New section') + name.slice('New section'.length)
+  return name
+}
+
 interface ConfigureSectionsDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -26,7 +34,7 @@ export function ConfigureSectionsDialog({ open, onOpenChange }: ConfigureSection
   useEffect(() => {
     if (!open) return
     const nextDrafts: Record<string, string> = {}
-    for (const g of useBotStore.getState().groups) nextDrafts[g.id] = g.name
+    for (const g of useBotStore.getState().groups) nextDrafts[g.id] = sectionDisplayName(g.name)
     setDrafts(nextDrafts)
   }, [open])
 
@@ -35,7 +43,7 @@ export function ConfigureSectionsDialog({ open, onOpenChange }: ConfigureSection
       open={open}
       onOpenChange={onOpenChange}
       title={t('Configure sections')}
-      description="Organize bots into sidebar sections. Local to this workspace."
+      description={t('Organize bots into sidebar sections. Local to this workspace.')}
       showDescription
       className="max-w-[380px]"
       footer={
@@ -45,7 +53,7 @@ export function ConfigureSectionsDialog({ open, onOpenChange }: ConfigureSection
             variant="ghost"
             onClick={() => {
               const id = addGroup()
-              setDrafts((d) => ({ ...d, [id]: useBotStore.getState().groups.find((g) => g.id === id)?.name ?? t('New section') }))
+              setDrafts((d) => ({ ...d, [id]: sectionDisplayName(useBotStore.getState().groups.find((g) => g.id === id)?.name ?? 'New section') }))
             }}
           >
             <Plus className="size-3.5" aria-hidden />
@@ -64,14 +72,15 @@ export function ConfigureSectionsDialog({ open, onOpenChange }: ConfigureSection
           return (
             <li key={group.id} className="flex items-center gap-2 rounded-xl border border-line bg-surface px-2.5 py-2">
               <input
-                value={drafts[group.id] ?? group.name}
-                aria-label={`Section name for ${group.name}`}
+                value={drafts[group.id] ?? sectionDisplayName(group.name)}
+                aria-label={t('Section name for {name}', { name: sectionDisplayName(group.name) })}
                 maxLength={40}
                 onChange={(event) => setDrafts((d) => ({ ...d, [group.id]: event.target.value }))}
                 onBlur={() => {
-                  const next = (drafts[group.id] ?? group.name).trim()
-                  if (next) renameGroup(group.id, next)
-                  else setDrafts((d) => ({ ...d, [group.id]: group.name }))
+                  const shown = sectionDisplayName(group.name)
+                  const next = (drafts[group.id] ?? shown).trim()
+                  if (next && next !== shown) renameGroup(group.id, next)
+                  else setDrafts((d) => ({ ...d, [group.id]: shown }))
                 }}
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing || event.keyCode === 229) return
