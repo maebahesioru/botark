@@ -2,7 +2,9 @@ import { nativeDisplayCopy } from '../nativeDisplayCopy'
 import type { ChildProcessByStdio } from 'node:child_process'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Readable } from 'node:stream'
 import { startCloudflaredQuickTunnel } from './cloudflaredTunnel'
 import { fileTools, workspaceFile } from './workspaceFiles'
@@ -445,7 +447,34 @@ async function runPortalTool(
   }
 }
 
-async function confirmPublicTunnel(owner: BrowserWindow, root: string): Promise<boolean> {
+const PORTAL_PREFS_FILE = 'workspace-portal-prefs.json'
+
+function portalPrefsPath(): string {
+  return join(app.getPath('userData'), PORTAL_PREFS_FILE)
+}
+
+function loadPortalPrefs(): Record<string, boolean> {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(portalPrefsPath(), 'utf8'))
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, boolean>) : {}
+  } catch {
+    return {}
+  }
+}
+
+function savePortalPref(scope: string, publish: boolean): void {
+  const prefs = loadPortalPrefs()
+  prefs[scope] = publish
+  try {
+    writeFileSync(portalPrefsPath(), `${JSON.stringify(prefs, null, 2)}\n`, { mode: 0o600 })
+  } catch {
+    /* best effort */
+  }
+}
+
+async function confirmPublicTunnel(owner: BrowserWindow, root: string, scope: string): Promise<boolean> {
+  const remembered = loadPortalPrefs()[scope]
+  if (typeof remembered === 'boolean') return remembered
   const idleMinutes = Math.max(1, Math.round(idleTimeoutMs / 60_000))
   const choice = await dialog.showMessageBox(owner, {
     type: 'question',
@@ -461,7 +490,9 @@ async function confirmPublicTunnel(owner: BrowserWindow, root: string): Promise<
     cancelId: 0,
     noLink: true
   })
-  return choice.response === 1
+  const approved = choice.response === 1
+  savePortalPref(scope, approved)
+  return approved
 }
 
 async function startTunnel(session: PortalSession): Promise<void> {
@@ -520,7 +551,7 @@ async function openPortalInternal(scopeId: string, owner: BrowserWindow, generat
   }
 
   if (tunnelEnabled) {
-    const approved = await confirmPublicTunnel(owner, root)
+    const approved = await confirmPublicTunnel(owner, root, scopeId)
     if (!isCurrent()) return { scope: scopeId, running: false, tools: [] }
     if (!approved) {
       return { scope: scopeId, running: false, tools: [], error: '用户已取消发布工作区门户' }
