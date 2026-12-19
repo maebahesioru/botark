@@ -140,6 +140,72 @@ describe('prompt library store', () => {
     const partially = localizePromptTemplate(edited, 'ja')
     expect(partially.title).toBe('My Review')
     expect(partially.content).toBe(ja.content)
+    const renamedTrigger = { ...starter, trigger: 'rev' }
+    expect(localizePromptTemplate(renamedTrigger, 'ja')).toMatchObject({
+      trigger: 'rev', title: ja.title, category: ja.category, content: ja.content
+    })
+  })
+
+  it('never rewrites custom or imported templates that reuse starter triggers or IDs', () => {
+    const starter = state().templates.find((t) => t.id === 'starter-review')!
+    state().remove(starter.id)
+    state().save({ trigger: starter.trigger, title: starter.title, category: starter.category, content: starter.content })
+    const custom = state().templates.at(-1)!
+    expect(custom.builtIn).toBeFalsy()
+    expect(localizePromptTemplate(custom, 'ja')).toBe(custom)
+    const forged = { ...custom, id: 'starter-review', builtIn: false }
+    expect(localizePromptTemplate(forged, 'ja')).toBe(forged)
+
+    const planStarter = state().templates.find((t) => t.id === 'starter-plan')!
+    state().remove(planStarter.id)
+    expect(state().importJson(JSON.stringify([planStarter]))).toBe(1)
+    const imported = state().templates.at(-1)!
+    expect(imported.builtIn).toBe(false)
+    expect(imported.id).not.toBe('starter-plan')
+    expect(localizePromptTemplate(imported, 'ja')).toBe(imported)
+  })
+
+  it('localizes restored built-in starters with suffixed triggers via their stable starter ID', () => {
+    state().remove('starter-review')
+    state().save(draft)
+    state().restoreDefaults()
+    const restored = state().templates.find((t) => t.builtIn && t.id === 'starter-review')!
+    expect(restored.trigger).toBe('review-2')
+    const ja = localizePromptTemplate(restored, 'ja')
+    expect(ja).toMatchObject({ id: 'starter-review', trigger: 'review-2', title: 'コードレビュー', category: '開発' })
+    expect(ja.content).toContain('コードをレビュー')
+    const custom = state().templates.find((t) => !t.builtIn && t.trigger === 'review')!
+    expect(localizePromptTemplate(custom, 'ja')).toBe(custom)
+  })
+
+  it('matches Japanese slash queries when templates are localized before filtering', () => {
+    const localized = state().templates.map((t) => localizePromptTemplate(t, 'ja'))
+    const range = parseSlashQuery('/コード', '/コード'.length)!
+    expect(range.query).toBe('コード')
+    expect(filterPromptTemplates(localized, range.query).map((t) => t.id)).toContain('starter-review')
+    expect(filterPromptTemplates(localized, '要約').map((t) => t.id)).toContain('starter-summarize')
+    expect(filterPromptTemplates(localized, '開発').map((t) => t.id)).toContain('starter-review')
+    expect(filterPromptTemplates(localized, '推敲').map((t) => t.id)).toContain('starter-polish')
+  })
+
+  it('keeps stored and exported starter templates raw when saved under Japanese display localization', () => {
+    const starter = state().templates.find((t) => t.id === 'starter-review')!
+    const displayed = localizePromptTemplate(starter, 'ja')
+    expect(displayed.title).toBe('コードレビュー')
+    expect(displayed.content).not.toBe(starter.content)
+
+    state().save({ trigger: starter.trigger, title: starter.title, category: starter.category, content: starter.content }, starter.id)
+    const saved = state().templates.find((t) => t.id === 'starter-review')!
+    expect(saved).toMatchObject({ title: starter.title, category: starter.category, content: starter.content })
+    expect(localizePromptTemplate(saved, 'zh')).toBe(saved)
+    expect(localizePromptTemplate(saved, 'en')).toBe(saved)
+
+    const exported = exportPromptTemplatesJson(state().templates)
+    expect(exported).not.toContain('コードレビュー')
+    expect(exported).not.toContain('コードをレビュー')
+    expect(parseImportedPromptTemplates(exported).find((t) => t.id === 'starter-review')).toMatchObject({
+      title: starter.title, category: starter.category, content: starter.content
+    })
   })
 
   it('imports atomically and preserves existing templates on repeated imports', () => {

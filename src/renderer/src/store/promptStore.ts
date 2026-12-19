@@ -88,9 +88,11 @@ const starters: Draft[] = [
   { trigger: 'polish', title: '润色改写', category: '写作', content: '请润色以下文字，保留原意和事实，使表达简洁自然。直接给出改写稿。\n\n{{cursor}}' }
 ]
 
-/** Simplified-Chinese starter defaults as seeded by `defaults()`. */
+const STARTER_ID_PREFIX = 'starter-'
+
+/** Simplified-Chinese starter defaults as seeded by `defaults()`, keyed by stable starter ID. */
 const STARTER_DEFAULTS_ZH: Record<string, { title: string; category: string; content: string }> = Object.fromEntries(
-  starters.map((s) => [s.trigger, { title: s.title, category: s.category, content: s.content }])
+  starters.map((s) => [STARTER_ID_PREFIX + s.trigger, { title: s.title, category: s.category, content: s.content }])
 )
 
 /** Japanese starter templates for the built-in prompt library (same triggers). */
@@ -129,9 +131,10 @@ export const STARTER_TEMPLATES_JA: Record<string, { title: string; category: str
 
 /** Localize untouched built-in starter templates for the given UI locale (currently ja only). */
 export function localizePromptTemplate(template: PromptTemplate, locale: Locale): PromptTemplate {
-  if (locale !== 'ja') return template
-  const zh = STARTER_DEFAULTS_ZH[template.trigger]
-  const ja = STARTER_TEMPLATES_JA[template.trigger]
+  if (locale !== 'ja' || !template.builtIn || !template.id.startsWith(STARTER_ID_PREFIX)) return template
+  const starterKey = template.id.slice(STARTER_ID_PREFIX.length)
+  const zh = Object.hasOwn(STARTER_DEFAULTS_ZH, template.id) ? STARTER_DEFAULTS_ZH[template.id] : undefined
+  const ja = Object.hasOwn(STARTER_TEMPLATES_JA, starterKey) ? STARTER_TEMPLATES_JA[starterKey] : undefined
   if (!zh || !ja) return template
   const title = template.title === zh.title ? ja.title : template.title
   const category = template.category === zh.category ? ja.category : template.category
@@ -145,7 +148,7 @@ export function localizePromptTemplate(template: PromptTemplate, locale: Locale)
 function defaults(): PromptTemplate[] {
   const now = Date.now()
   return starters.map((item) => ({
-    ...item, id: 'starter-' + item.trigger, pinned: false, builtIn: true, usageCount: 0, createdAt: now, updatedAt: now
+    ...item, id: STARTER_ID_PREFIX + item.trigger, pinned: false, builtIn: true, usageCount: 0, createdAt: now, updatedAt: now
   }))
 }
 

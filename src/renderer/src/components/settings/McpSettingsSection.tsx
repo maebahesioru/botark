@@ -928,7 +928,7 @@ function McpScopeSettings({
                 label={L('环境变量 (每行 KEY=VALUE 或 JSON)', 'Environment Variables (KEY=VALUE per line or JSON)')}
                 hint={
                   editing?.envKeys?.length
-                    ? L(`已加密保存：${editing.envKeys.join(', ')}`, `Saved encrypted: ${editing.envKeys.join(', ')}`)
+                    ? desktopCopy('已加密保存：{0}', 'Saved encrypted: {0}', [editing.envKeys.join(', ')])
                     : undefined
                 }
               >
@@ -959,7 +959,7 @@ function McpScopeSettings({
                 label={L('请求头 (每行 Key: Value 或 JSON)', 'Headers (Key: Value per line or JSON)')}
                 hint={
                   editing?.headerKeys?.length
-                    ? L(`已加密保存：${editing.headerKeys.join(', ')}`, `Saved encrypted: ${editing.headerKeys.join(', ')}`)
+                    ? desktopCopy('已加密保存：{0}', 'Saved encrypted: {0}', [editing.headerKeys.join(', ')])
                     : undefined
                 }
               >

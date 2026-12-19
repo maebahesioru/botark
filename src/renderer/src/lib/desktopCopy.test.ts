@@ -66,6 +66,11 @@ describe('desktop localization', () => {
     expect(desktopCopy('第 {0}/{1} 轮', 'Turn {0}/{1}', [2, 4])).toBe('2/4 ターン目')
     expect(desktopCopy('代码', 'Code')).toBe('コード')
     expect(desktopCopy('未收到回复', 'No reply')).toBe('返信なし')
+    expect(desktopCopy('已加密保存：{0}', 'Saved encrypted: {0}', ['API_KEY, TOKEN'])).toBe('暗号化して保存: API_KEY, TOKEN')
+    usePrefsStore.getState().setLocale('zh')
+    expect(desktopCopy('已加密保存：{0}', 'Saved encrypted: {0}', ['API_KEY, TOKEN'])).toBe('已加密保存：API_KEY, TOKEN')
+    usePrefsStore.getState().setLocale('en')
+    expect(desktopCopy('已加密保存：{0}', 'Saved encrypted: {0}', ['API_KEY, TOKEN'])).toBe('Saved encrypted: API_KEY, TOKEN')
   })
 
   it('translates static and parameterized notices into Spanish while preserving brand names and values', () => {

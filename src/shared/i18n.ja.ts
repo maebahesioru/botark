@@ -2391,6 +2391,7 @@ export const JA: Record<string, string> = {
   "Save & Start": "保存して起動",
   "Save and connect": "保存して接続",
   "Saved encrypted: ": "暗号化して保存:",
+  "Saved encrypted: {0}": "暗号化して保存: {0}",
   "Scope": "スコープ",
   "Scoped": "ワークスペース別",
   "Select scope": "スコープを切替",
