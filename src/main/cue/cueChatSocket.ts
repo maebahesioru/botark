@@ -157,7 +157,12 @@ export function buildCueSocketUrl(opts: {
     clientType: 'desktop',
     clientVersion: CUE_CLIENT_VERSION,
     'x-product-name': 'manus-agents',
-    deviceId: opts.deviceId
+    deviceId: opts.deviceId,
+    branch: '',
+    maxSessionSubscriptions: '16',
+    sessionViewUpdates: '1',
+    formVersion: '2',
+    webdevHostRevision: '1'
   })
   return `${wsProto}//${parsed.host}/socket.io/?${params.toString()}`
 }
@@ -1039,6 +1044,14 @@ async function sendCueTurn(
       }
 
       if (evType === 'chat' && nonEmptyString(ev['sender']) === 'assistant') {
+        const errType = nonEmptyString(ev['errorType'])
+        const rawText = readAssistantEventText(ev)
+        if (errType === 'agents_quota_exhausted' || rawText.includes('用量已达上限')) {
+          const quotaErr = new Error('Cue 会话额度已用尽') as Error & { code?: string }
+          quotaErr.code = 'agents_quota_exhausted'
+          settleErr(quotaErr)
+          return
+        }
         const id = nonEmptyString(ev['id']) || latestReplyId || createCueEventId()
         if (managed.completedMessages.has(id)) return
         if (!freshSignal && !confirmedLive && !messages.has(id)) return
@@ -1138,19 +1151,24 @@ async function sendCueTurn(
       clearJoinTimers()
       try {
         sentAtMs = Date.now()
-        managed.ws.send(
-          encodeSocketIoEvent('message', {
+        const frame = encodeSocketIoEvent('message', {
             id: msgId,
             timestamp: sentAtMs,
             type: 'user_message',
             sessionId,
+            messageStatus: 'pending',
             messageType: wireAttachments.length > 0 && !text.trim() ? 'file' : 'text',
-            taskMode: 'standard',
+            taskMode: 'agent',
+            agentVersion: 'agent',
             content: text,
+            contents: [{ type: 'text', value: text }],
             attachments: wireAttachments,
+            extData: { capabilities: {}, desktopBinding: null, mode: 'lite' },
+            countryIsoCode: 'JP',
+            bubbles: [text],
             deliveryMode: 'interrupt'
           })
-        )
+        managed.ws.send(frame)
         armInactivityTimeout()
       } catch (err) {
         settleErr(err instanceof Error ? err : new Error(String(err)))
