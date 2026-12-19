@@ -36,7 +36,10 @@ enum class PlatformId(
     CUE("cue", "Cue (Manus)", "Cue"),
 
     @SerialName("orca")
-    ORCA("orca", "Orca", "Orca");
+    ORCA("orca", "Orca", "Orca"),
+
+    @SerialName("ds-bot")
+    DS_BOT("ds-bot", "Deepseek Harness", "DSH");
 
     val supportsQuickNewSession: Boolean
         get() = this == META_MUSE || this == GROK || this == HERMES || this == ANTIGRAVITY
@@ -54,6 +57,7 @@ enum class PlatformId(
             CUE -> "https://cue.im"
             HERMES -> ""
             ORCA -> "https://orca.dev/docs/bots"
+            DS_BOT -> ""
         }
 
     val standaloneSubtitle: String
@@ -66,6 +70,7 @@ enum class PlatformId(
             CUE -> tr("Manus Cue 个人智能体")
             HERMES -> tr("开源 SSE 网关")
             ORCA -> tr("本机 / 配对主机 Orca Bot")
+            DS_BOT -> tr("Deepseek Harness")
         }
 
     val standaloneTag: String

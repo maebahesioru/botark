@@ -128,6 +128,7 @@ fun PlatformId.brandColor(): Color = when (this) {
     PlatformId.ANTIGRAVITY -> Color(0xFF4285F4)
     PlatformId.CUE -> Color(0xFF429DFA)
     PlatformId.ORCA -> Color(0xFF1A1A1A)
+    PlatformId.DS_BOT -> Color(0xFF4D6BFE)
 }
 
 fun ConnectionStatus.dotColor(): Color = when (this) {
