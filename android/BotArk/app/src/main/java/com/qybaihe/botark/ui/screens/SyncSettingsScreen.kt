@@ -301,9 +301,24 @@ fun SyncSettingsScreen(
                             Icon(Icons.Rounded.FileDownload, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
                         }
                         Spacer(Modifier.width(10.dp))
-                        Text(tr("导入 .botark-sync 加密包"), fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                        Spacer(Modifier.weight(1f))
-                        Text(tr("离线文件"), fontSize = 10.5.sp, fontFamily = ArkMonoFamily, color = palette.textSecondary)
+                        Text(
+                            tr("导入 .botark-sync 加密包"),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textPrimary,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            tr("离线文件"),
+                            fontSize = 10.5.sp,
+                            fontFamily = ArkMonoFamily,
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textTertiary, modifier = Modifier.size(16.dp))
                     }
                     if (importNotice != null) {
