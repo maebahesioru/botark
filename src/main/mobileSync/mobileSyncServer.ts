@@ -61,6 +61,8 @@ const WS_HEARTBEAT_PAYLOAD = 'botark'
 interface ClientSocket {
   deviceId: string
   awaitingPong: boolean
+  /** Consecutive heartbeat intervals without a pong (mobile sleep/background tolerance). */
+  missedPongs: number
   ready: boolean
   supportsSnapshotPatch: boolean
   /**
@@ -438,12 +440,21 @@ export class MobileSyncServer {
     this.wss = wss
     this.heartbeat = setInterval(() => {
       for (const [ws, client] of this.sockets) {
-        if (client.awaitingPong || ws.bufferedAmount >= MAX_WS_BUFFERED_BYTES) {
+        if (ws.bufferedAmount >= MAX_WS_BUFFERED_BYTES) {
           this.dropSocket(ws)
-        } else if (ws.readyState === WebSocket.OPEN) {
-          client.awaitingPong = true
-          ws.ping(WS_HEARTBEAT_PAYLOAD, undefined, (error) => { if (error) this.dropSocket(ws) })
+          continue
         }
+        if (ws.readyState !== WebSocket.OPEN) continue
+        if (client.awaitingPong) {
+          client.missedPongs += 1
+          // Phones commonly sleep/background for >15s; only drop after 4 missed intervals (~60s).
+          if (client.missedPongs >= 4) {
+            this.dropSocket(ws)
+            continue
+          }
+        }
+        client.awaitingPong = true
+        ws.ping(WS_HEARTBEAT_PAYLOAD, undefined, (error) => { if (error) this.dropSocket(ws) })
       }
     }, this.options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS)
     this.heartbeat.unref()
@@ -690,6 +701,7 @@ export class MobileSyncServer {
       deviceId,
       ready: false,
       awaitingPong: false,
+      missedPongs: 0,
       supportsSnapshotPatch: Boolean(capabilities.supportsSnapshotPatch),
       supportsOrcaPlatform: Boolean(capabilities.supportsOrcaPlatform),
       supportsRoomCreate: Boolean(capabilities.supportsRoomCreate)
@@ -699,10 +711,16 @@ export class MobileSyncServer {
       if (this.sockets.delete(ws)) this.emitState()
     })
     ws.on('pong', (payload) => {
-      if (payload.toString() === WS_HEARTBEAT_PAYLOAD) client.awaitingPong = false
+      if (payload.toString() === WS_HEARTBEAT_PAYLOAD) {
+        client.awaitingPong = false
+        client.missedPongs = 0
+      }
     })
     ws.on('message', (raw) => {
       if (!this.sockets.has(ws)) return
+      // Any inbound traffic proves the phone is alive (some clients answer app-level ping only).
+      client.awaitingPong = false
+      client.missedPongs = 0
       try {
         const msg = JSON.parse(String(raw)) as { type?: string; capabilities?: unknown }
         if (msg?.type === 'ping') {
