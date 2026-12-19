@@ -1,4 +1,4 @@
-import { desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
+import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -38,7 +38,6 @@ import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { Select } from '@/components/ui/Select'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
-import { usePrefsStore } from '@/store/prefsStore'
 import type { RoomReference } from './model'
 
 export interface WorkspaceToolsProps {
@@ -172,8 +171,7 @@ function McpServerFormDialog({
   ) => Promise<void>
 }) {
   useDesktopLocale()
-  const locale = usePrefsStore((s) => s.locale)
-  const L = (zh: string, en: string) => (locale === 'en' ? en : zh)
+  const L = (zh: string, en: string) => desktopCopy(zh, en)
 
   const isEdit = Boolean(initialServer)
   const [name, setName] = useState('')
@@ -484,8 +482,7 @@ function McpPasteJsonDialog({
   onImportJson: (rawJson: string, targetScope: McpConfigScope, autoStart: boolean) => Promise<void>
 }) {
   useDesktopLocale()
-  const locale = usePrefsStore((s) => s.locale)
-  const L = (zh: string, en: string) => (locale === 'en' ? en : zh)
+  const L = (zh: string, en: string) => desktopCopy(zh, en)
   const [rawJson, setRawJson] = useState('')
   const [targetScope, setTargetScope] = useState<McpConfigScope>('scope')
   const [autoStart, setAutoStart] = useState(true)
@@ -579,8 +576,7 @@ function McpToolForm({ externalTools, active, busy, onRun }: {
   busy: boolean
   onRun: (name: string, collectArgs: () => Record<string, unknown>) => Promise<void>
 }) {
-  const locale = usePrefsStore((s) => s.locale)
-  const L = (zh: string, en: string) => (locale === 'en' ? en : zh)
+  const L = (zh: string, en: string) => desktopCopy(zh, en)
   const [mcpTool, setMcpTool] = useState(externalTools[0]?.name ?? '')
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({})
   const [rawJsonMode, setRawJsonMode] = useState(false)
@@ -723,8 +719,7 @@ function WorkspaceStudioBody({
   onModalOpenChange?: (open: boolean) => void
 }) {
   useDesktopLocale()
-  const locale = usePrefsStore((s) => s.locale)
-  const L = (zh: string, en: string) => (locale === 'en' ? en : zh)
+  const L = (zh: string, en: string) => desktopCopy(zh, en)
 
   const bridge = getBridge()?.workspace
   const [tab, setTab] = useState<StudioTab>('file')
@@ -1383,8 +1378,7 @@ export function WorkspaceTools({
   hermesAccount,
   variant = 'popover'
 }: WorkspaceToolsProps) {
-  const locale = usePrefsStore((s) => s.locale)
-  const L = (zh: string, en: string) => (locale === 'en' ? en : zh)
+  const L = (zh: string, en: string) => desktopCopy(zh, en)
 
   const bridge = getBridge()?.workspace
   const [open, setOpen] = useState(false)

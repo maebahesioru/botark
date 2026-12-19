@@ -809,8 +809,7 @@ export function LoginWaiting({
   const actionRef = useRef<HTMLButtonElement>(null)
   const importInstructionsId = useId()
   const t = useT()
-  const locale = usePrefsStore((s) => s.locale)
-  const tr = (zh: string, en: string) => (locale === 'en' ? en : zh)
+  const tr = (zh: string, en: string) => desktopCopy(zh, en)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [rawInput, setRawInput] = useState('')
@@ -1234,8 +1233,7 @@ function NameStep({
   const inputRef = useRef<HTMLInputElement>(null)
   const finalName = name.trim() || defaultName
   const t = useT()
-  const locale = usePrefsStore((s) => s.locale)
-  const tr = (zh: string, en: string) => (locale === 'en' ? en : zh)
+  const tr = (zh: string, en: string) => desktopCopy(zh, en)
   const isDuplicateName = takenNames.some(
     (existing) => existing.trim().toLowerCase() === finalName.toLowerCase()
   )

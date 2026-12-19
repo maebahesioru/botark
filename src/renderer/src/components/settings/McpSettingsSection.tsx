@@ -135,7 +135,7 @@ export function McpSettingsSection({
   onUpdated
 }: McpSettingsSectionProps = {}) {
   const locale = usePrefsStore((s) => s.locale)
-  const L = (zh: string, en: string) => (locale === 'en' ? en : zh)
+  const L = (zh: string, en: string) => desktopCopy(zh, en)
 
   const roomLabels = useRooms(useShallow((s) => Object.fromEntries(s.rooms.map(({ id, title }) => [id, title]))))
   const [selection, setSelection] = useState(() => ({ scope: initialScope, revision: 0 }))
@@ -186,8 +186,7 @@ function McpScopeSettings({
   onUpdated?: (view: WorkspaceView) => void
 }) {
   useDesktopLocale()
-  const locale = usePrefsStore((s) => s.locale)
-  const L = (zh: string, en: string) => (locale === 'en' ? en : zh)
+  const L = (zh: string, en: string) => desktopCopy(zh, en)
   const requestId = useRef(0)
   const pending = useRef(false)
   const onUpdatedRef = useRef(onUpdated)
