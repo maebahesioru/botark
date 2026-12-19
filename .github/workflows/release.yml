@@ -59,6 +59,8 @@ jobs:
             target: --mac
           - os: windows-latest
             target: --win
+          - os: ubuntu-latest
+            target: --linux
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -113,7 +115,7 @@ jobs:
           assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
           echo "$assets"
           missing=0
-          for pattern in 'latest-mac\.yml' 'latest\.yml' 'arm64\.dmg$' 'x64\.dmg$' 'arm64\.zip$' 'x64\.zip$' '\.exe$'; do
+          for pattern in 'latest-mac\.yml' 'latest\.yml' 'arm64\.dmg$' 'x64\.dmg$' 'arm64\.zip$' 'x64\.zip$' '\.exe$' '\.AppImage$' '\.deb$' 'latest-linux\.yml'; do
             if ! grep -Eq "$pattern" <<<"$assets"; then
               echo "::error::missing asset matching $pattern"
               missing=1

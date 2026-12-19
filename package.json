@@ -26,7 +26,8 @@
     "dist:mac": "npm run build && electron-builder --config electron-builder.config.cjs --mac",
     "dist:win": "npm run build && electron-builder --config electron-builder.config.cjs --win",
     "dist:dir": "npm run build && electron-builder --config electron-builder.config.cjs --mac --arm64 --dir",
-    "release": "npm run build && electron-builder --config electron-builder.config.cjs --publish always"
+    "release": "npm run build && electron-builder --config electron-builder.config.cjs --publish always",
+    "dist:linux": "npm run build && electron-builder --config electron-builder.config.cjs --linux"
   },
   "devDependencies": {
     "@fontsource-variable/inter": "^5.3.0",
