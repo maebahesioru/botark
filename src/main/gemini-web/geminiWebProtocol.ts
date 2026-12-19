@@ -331,6 +331,12 @@ function nonEmptyStr(v: unknown): string | undefined {
   return s || undefined
 }
 
+// Epoch-ms values below 2001-09-09 are not real chat timestamps: Gemini's
+// candidate tuples sometimes carry small stray numbers (e.g. 2) before the
+// [seconds, micros] pair, and parseTimestampMs would otherwise turn them into
+// 1970-01-01 timestamps that sort above every real message.
+const MIN_PLAUSIBLE_MS = 1_000_000_000_000
+
 function parseTimestampMs(raw: unknown): number {
   const arr = asArr(raw)
   if (arr) {
@@ -340,14 +346,19 @@ function parseTimestampMs(raw: unknown): number {
     const micros = Number.isFinite(sub) ? Math.floor(sub / 1000) : 0
     // [seconds, micros] or [seconds, nanos]
     const fracMs = Math.abs(sub) >= 1_000_000 ? Math.floor(sub / 1_000_000) : micros
-    return Math.floor(sec * 1000 + fracMs)
+    const ms = Math.floor(sec * 1000 + fracMs)
+    return ms >= MIN_PLAUSIBLE_MS ? ms : 0
   }
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
-    return raw > 1e12 ? Math.floor(raw) : Math.floor(raw * 1000)
+    const ms = raw > 1e12 ? Math.floor(raw) : Math.floor(raw * 1000)
+    return ms >= MIN_PLAUSIBLE_MS ? ms : 0
   }
   if (typeof raw === 'string' && /^\d+$/.test(raw)) {
     const n = Number(raw)
-    if (Number.isFinite(n) && n > 0) return n > 1e12 ? Math.floor(n) : Math.floor(n * 1000)
+    if (Number.isFinite(n) && n > 0) {
+      const ms = n > 1e12 ? Math.floor(n) : Math.floor(n * 1000)
+      return ms >= MIN_PLAUSIBLE_MS ? ms : 0
+    }
   }
   return 0
 }
