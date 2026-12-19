@@ -223,7 +223,7 @@ export interface BotHubState {
   /** Create a bot (and any new accounts/group), select it, and connect its accounts. */
   addBot: (input: NewBotInput) => string
   addAccountsToBot: (botId: string, drafts: AccountDraft[]) => void
-  renameBot: (botId: string, name: string) => void
+  renameBot: (botId: string, name: string, opts?: { lock?: boolean }) => void
   setBotAvatar: (botId: string, avatar: string | undefined) => void
   setBotCharacter: (botId: string, character: { shape?: string; color?: string }) => void
   /** Delete a bot; accounts no other bot uses are signed out and dropped. */
@@ -1458,9 +1458,9 @@ export const useBotStore = create<BotHubState>()(
       for (const id of newIds) if (accounts[id]?.status === 'offline') void get().connectAccount(id)
     },
 
-    renameBot: (botId, name) => {
+    renameBot: (botId, name, opts) => {
       const trimmed = name.trim()
-      if (trimmed) patchBot(botId, () => ({ name: trimmed }))
+      if (trimmed) patchBot(botId, () => ({ name: trimmed, nameLocked: opts?.lock ?? true }))
     },
 
     setBotAvatar: (botId, avatar) => patchBot(botId, () => ({ avatar })),
@@ -2623,7 +2623,7 @@ export const useBotStore = create<BotHubState>()(
           nextBots[exactIdx] = {
             ...prev,
             name:
-              isGenericGrokName(prev.name) && agent.name
+              !prev.nameLocked && isGenericGrokName(prev.name) && agent.name
                 ? disambiguateGrokBotName(nextBots, agent.name, otherGrokNames, accountSuffix)
                 : prev.name,
             description: agent.description ?? prev.description,
@@ -2650,7 +2650,7 @@ export const useBotStore = create<BotHubState>()(
           claimedBotIds.add(prev.id)
           nextBots[placeholderIdx] = {
             ...prev,
-            name: agent.name ? disambiguateGrokBotName(nextBots, agent.name, otherGrokNames, accountSuffix) : prev.name,
+            name: agent.name && !prev.nameLocked ? disambiguateGrokBotName(nextBots, agent.name, otherGrokNames, accountSuffix) : prev.name,
             selectedAgentId: agent.id,
             description: agent.description ?? prev.description,
             ...(agent.avatarShape ? { avatarShape: agent.avatarShape } : {}),
@@ -2855,7 +2855,7 @@ export const useBotStore = create<BotHubState>()(
           nextBots[exactIdx] = {
             ...prev,
             name:
-              isGenericDsBotName(prev.name) && agent.name
+              !prev.nameLocked && isGenericDsBotName(prev.name) && agent.name
                 ? disambiguateDsBotName(nextBots, agent.name, otherDsNames, accountSuffix)
                 : prev.name,
             description: agent.description ?? prev.description,
@@ -2881,7 +2881,7 @@ export const useBotStore = create<BotHubState>()(
           claimedBotIds.add(prev.id)
           nextBots[placeholderIdx] = {
             ...prev,
-            name: agent.name
+            name: agent.name && !prev.nameLocked
               ? disambiguateDsBotName(nextBots, agent.name, otherDsNames, accountSuffix)
               : prev.name,
             selectedAgentId: agent.id,

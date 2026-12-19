@@ -299,7 +299,7 @@ export function DispatchMcpSettingsPanel() {
       <section className="rounded-2xl border border-line/70 bg-surface p-5 shadow-soft">
         <h3 className="text-[14px] font-semibold text-ink">{tr('Connect from ChatGPT / Dot')}</h3>
         <ol className="mt-2.5 list-decimal space-y-1.5 pl-5 text-[12.5px] leading-relaxed text-ink-secondary">
-          <li>{tr('Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared`).')}</li>
+          <li>{tr('Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared` on macOS, `winget install --id Cloudflare.cloudflared` on Windows, or official apt/.deb/.rpm packages or binary on Linux).')}</li>
           <li>{tr('In ChatGPT / Dot, open Settings → Connectors → Advanced / Developer mode, choose Add MCP server (custom connector), and paste the HTTPS MCP URL above.')}</li>
           <li>{tr('Set authentication to Bearer token (Authorization header) and paste the access token above.')}</li>
           <li>{tr('Start a private Dot chat and ask naturally, for example: "Use my BotArk research agent to summarize today’s AI news." Dot will call list_agents, delegate_task, and get_task_result for you.')}</li>

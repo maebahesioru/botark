@@ -846,7 +846,7 @@ export const ZH: Record<string, string> = {
   "Show": "显示",
   "This token was created in a previous session and cannot be displayed again. Click Regenerate token to issue a new one.": "该令牌在之前的会话中创建，无法再次显示明文。请点击「重新生成令牌」签发新令牌。",
   "Connect from ChatGPT / Dot": "在 ChatGPT / Dot 中接入",
-  "Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared`).": "勾选上方允许委派的 Grok Bot 智能体，然后点击「开启连接器」（需安装 cloudflared，例如 `brew install cloudflared`）。",
+  "Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared` on macOS, `winget install --id Cloudflare.cloudflared` on Windows, or official apt/.deb/.rpm packages or binary on Linux).": "勾选上方允许委派的 Grok Bot 智能体，然后点击「开启连接器」（需安装 cloudflared：macOS 可用 `brew install cloudflared`，Windows 可用 `winget install --id Cloudflare.cloudflared`，Linux 可安装官方 apt/.deb/.rpm 包或二进制文件）。",
   "In ChatGPT / Dot, open Settings → Connectors → Advanced / Developer mode, choose Add MCP server (custom connector), and paste the HTTPS MCP URL above.": "在 ChatGPT / Dot 中打开 设置 → 连接器（Connectors）→ 高级 / 开发者模式，选择添加 MCP 服务器（自定义连接器），粘贴上方的 HTTPS MCP 地址。",
   "Set authentication to Bearer token (Authorization header) and paste the access token above.": "认证方式选择 Bearer Token（Authorization 请求头），粘贴上方的访问令牌。",
   "Start a private Dot chat and ask naturally, for example: \"Use my BotArk research agent to summarize today’s AI news.\" Dot will call list_agents, delegate_task, and get_task_result for you.": "在 Dot 私聊中直接用自然语言提问，例如：「让我的 BotArk 研究智能体总结一下今天的 AI 新闻。」Dot 会自动调用 list_agents、delegate_task 和 get_task_result 并把结果带回对话。",

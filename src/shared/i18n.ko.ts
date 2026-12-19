@@ -304,7 +304,7 @@ export const KO: Record<string, string> = {
   "Check account connections": "계정 연결 확인",
   "Check for updates": "업데이트 확인",
   "Check status": "상태 확인",
-  "Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared`).": "위의 Grok Bot 에이전트를 확인하고 커넥터 사용을 클릭해 주세요 (cloudflared 필요, 예: `brew install cloudflared`).",
+  "Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared` on macOS, `winget install --id Cloudflare.cloudflared` on Windows, or official apt/.deb/.rpm packages or binary on Linux).": "위의 Grok Bot 에이전트를 확인하고 커넥터 사용을 클릭해 주세요 (cloudflared 필요, 예: macOS는 `brew install cloudflared`, Windows는 `winget install --id Cloudflare.cloudflared`, Linux는 공식 apt/.deb/.rpm 패키지 또는 바이너리 설치).",
   "Check usage and review requests that need approval.": "사용량을 확인하고 승인이 필요한 요청을 검토해요.",
   "Checked connections and synced sessions for {count} accounts": "{count}개 계정의 연결을 확인하고 세션을 동기화했어요",
   "Checking connection…": "연결 확인 중…",
@@ -2434,4 +2434,8 @@ export const KO: Record<string, string> = {
   "Section name for {name}": "섹션 이름: {name}",
   "The view got stuck updating in a loop (React #185). Press Retry to recover.": "화면 업데이트가 반복에 빠졌어요(React #185). 재시도를 누르면 복구돼요.",
   "The view hit a rendering error (React #{0}). Press Retry to recover.": "화면을 그리다 오류가 났어요(React #{0}). 재시도를 누르면 복구돼요.",
+  "Couldn’t load {0}. Check your network or proxy, then try again.": "불러오지 못했어요({0}). 네트워크나 프록시를 확인한 뒤 다시 시도하세요.",
+  "Remote agents are not available for this account yet.": "이 계정에서는 아직 원격 에이전트를 사용할 수 없어요(Google AI Pro / Ultra 등 대상 플랜 필요).",
+  "Grok Bot requires an Ultra subscription or a Premium team seat.": "Grok Bot을 쓰려면 Ultra 구독이나 Premium 팀 시트가 필요해요.",
+  "Gemini request failed (HTTP {0}). Wait a bit and try again.": "Gemini 요청이 실패했어요(HTTP {0}). 잠시 후 다시 시도하세요.",
 }

@@ -493,7 +493,7 @@ function DotAccountsSection({
         renameAccount(accountId, label)
         const ownerBot = botsByAccountId.get(accountId)?.[0]
         if (ownerBot && ownerBot.name.startsWith('Dot')) {
-          renameBot(ownerBot.id, `Dot · ${label}`)
+          renameBot(ownerBot.id, `Dot · ${label}`, { lock: false })
         }
         await connectAccount(accountId)
       }

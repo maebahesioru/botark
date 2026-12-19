@@ -304,7 +304,7 @@ export const ES: Record<string, string> = {
   "Check account connections": "Comprobar conexiones de cuentas",
   "Check for updates": "Buscar actualizaciones",
   "Check status": "Comprobar estado",
-  "Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared`).": "Marca los agentes de Grok Bot de arriba y haz clic en Activar conector (requiere cloudflared, p. ej., `brew install cloudflared`).",
+  "Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared` on macOS, `winget install --id Cloudflare.cloudflared` on Windows, or official apt/.deb/.rpm packages or binary on Linux).": "Marca los agentes de Grok Bot de arriba y haz clic en Activar conector (requiere cloudflared, p. ej., `brew install cloudflared` en macOS, `winget install --id Cloudflare.cloudflared` en Windows o los paquetes oficiales apt/.deb/.rpm o el binario en Linux).",
   "Check usage and review requests that need approval.": "Consulta el uso y revisa las solicitudes que requieren aprobación.",
   "Checked connections and synced sessions for {count} accounts": "Se han comprobado las conexiones y sincronizado las sesiones de {count} cuentas",
   "Checking connection…": "Comprobando conexión…",

@@ -586,3 +586,21 @@ describe('PR #146 review regressions (protocol)', () => {
     }
   })
 })
+
+describe('candidate timestamp plausibility', () => {
+  it('ignores small stray numbers before the real [seconds, micros] timestamp', () => {
+    const raw = [
+      [
+        [
+          ['r_user_ts', ['hello'], null, [1700000000, 0]],
+          [
+            [['rc_ans_ts', ['answer'], 2, [1700000002, 0]]]
+          ]
+        ]
+      ]
+    ]
+    const transcript = parseGeminiWebConversation(raw, 'c_ts1')
+    const assistant = transcript.messages.find((m) => m.role === 'assistant')
+    expect(assistant?.createdAt).toBe(1700000002000)
+  })
+})

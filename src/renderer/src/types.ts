@@ -35,6 +35,8 @@ export interface MemoryItem {
 export interface Bot {
   id: string
   name: string
+  /** True once the user renamed this bot; platform roster sync must not rename it back. */
+  nameLocked?: boolean
   emoji: string
   /** Optional photo (data URL); replaces the animated bot character. */
   avatar?: string

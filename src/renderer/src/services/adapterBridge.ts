@@ -301,7 +301,7 @@ export function startAdapterBridge(): () => void {
             store.setBotAvatar(bot.id, avatarDataUrl)
           }
           if (displayName && /^(?:Meta Muse|Muse)(?:\s+\d+)?$/i.test(bot.name.trim())) {
-            store.renameBot(bot.id, `Muse · ${displayName}`)
+            store.renameBot(bot.id, `Muse · ${displayName}`, { lock: false })
           }
         }
       })

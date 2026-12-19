@@ -304,7 +304,7 @@ export const JA: Record<string, string> = {
   "Check account connections": "アカウント接続を確認",
   "Check for updates": "アップデートを確認",
   "Check status": "ステータスを確認する",
-  "Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared`).": "上記の Grok Bot エージェントをチェックし、[コネクタを有効にする] をクリックします (cloudflared が必要です。例: `brew install cloudflared`)。",
+  "Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared` on macOS, `winget install --id Cloudflare.cloudflared` on Windows, or official apt/.deb/.rpm packages or binary on Linux).": "上記の Grok Bot エージェントをチェックし、[コネクタを有効にする] をクリックします (cloudflared が必要です。例: macOS では `brew install cloudflared`、Windows では `winget install --id Cloudflare.cloudflared`、Linux では公式の apt/.deb/.rpm パッケージまたはバイナリをインストール)。",
   "Check usage and review requests that need approval.": "使用状況を確認し、承認が必要なリクエストを確認します。",
   "Checked connections and synced sessions for {count} accounts": "{count} 個のアカウントの接続と同期セッションを確認しました",
   "Checking connection…": "接続を確認中…",
@@ -2432,4 +2432,8 @@ export const JA: Record<string, string> = {
   "Section name for {name}": "セクション名：{name}",
   "The view got stuck updating in a loop (React #185). Press Retry to recover.": "画面の更新がループして止まりました（React #185）。「再試行」で復旧できます。",
   "The view hit a rendering error (React #{0}). Press Retry to recover.": "画面の描画でエラーが起きました（React #{0}）。「再試行」で復旧できます。",
+  "Couldn’t load {0}. Check your network or proxy, then try again.": "読み込めませんでした（{0}）。ネットワークかプロキシを確認して再試行してください。",
+  "Remote agents are not available for this account yet.": "このアカウントではまだリモートエージェントを利用できません（Google AI Pro / Ultra など対象プランが必要です）。",
+  "Grok Bot requires an Ultra subscription or a Premium team seat.": "Grok Bot を使うには Ultra サブスクリプションまたは Premium チームシートが必要です。",
+  "Gemini request failed (HTTP {0}). Wait a bit and try again.": "Gemini のリクエストが失敗しました（HTTP {0}）。少し待って再試行してください。",
 }
