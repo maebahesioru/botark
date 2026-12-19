@@ -223,7 +223,7 @@ export interface BotHubState {
   /** Create a bot (and any new accounts/group), select it, and connect its accounts. */
   addBot: (input: NewBotInput) => string
   addAccountsToBot: (botId: string, drafts: AccountDraft[]) => void
-  renameBot: (botId: string, name: string) => void
+  renameBot: (botId: string, name: string, opts?: { lock?: boolean }) => void
   setBotAvatar: (botId: string, avatar: string | undefined) => void
   setBotCharacter: (botId: string, character: { shape?: string; color?: string }) => void
   /** Delete a bot; accounts no other bot uses are signed out and dropped. */
@@ -1458,9 +1458,9 @@ export const useBotStore = create<BotHubState>()(
       for (const id of newIds) if (accounts[id]?.status === 'offline') void get().connectAccount(id)
     },
 
-    renameBot: (botId, name) => {
+    renameBot: (botId, name, opts) => {
       const trimmed = name.trim()
-      if (trimmed) patchBot(botId, () => ({ name: trimmed, nameLocked: true }))
+      if (trimmed) patchBot(botId, () => ({ name: trimmed, nameLocked: opts?.lock ?? true }))
     },
 
     setBotAvatar: (botId, avatar) => patchBot(botId, () => ({ avatar })),
