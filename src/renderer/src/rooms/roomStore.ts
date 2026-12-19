@@ -29,6 +29,7 @@ import {
 import { createShardedRoomStorage } from './roomStorage'
 import { COORDINATOR_ROOM_SUFFIX } from './roomTitle'
 import { requestedTool } from './toolRequests'
+import { setSpontaneousForwarder } from './spontaneousBridge'
 
 export interface RoomTurnProgress {
   turn: number
@@ -311,14 +312,26 @@ const runs = new Map<string, {
 const activeAccounts = new Set<string>()
 const roomById = (id: string) => useRooms.getState().rooms.find((r) => r.id === id)
 
+const forwardedSpontaneousRefs = new Set<string>()
+
 /** Append a bot-initiated message (not a room turn reply) to every room the bot belongs to. */
-export function appendSpontaneousBotMessage(botId: string, text: string): void {
+export function appendSpontaneousBotMessage(botId: string, text: string, refId?: string): void {
   const body = text.trim()
   if (!body) return
+  if (refId) {
+    const key = `${botId}|${refId}`
+    if (forwardedSpontaneousRefs.has(key)) return
+    forwardedSpontaneousRefs.add(key)
+    if (forwardedSpontaneousRefs.size > 4000) {
+      forwardedSpontaneousRefs.delete(forwardedSpontaneousRefs.values().next().value!)
+    }
+  }
   const state = useRooms.getState()
   for (const room of state.rooms) {
     const member = room.members.find((m) => m.botId === botId)
     if (!member) continue
+    // Skip if the same bot text is already among the latest room posts (live vs history double delivery).
+    if (room.messages.slice(-5).some((m) => m.authorBotId === botId && m.text.trim() === body)) continue
     const post = { id: createId('post'), author: member.name, authorBotId: botId, text: body, createdAt: Date.now() }
     update(room.id, (r) => ({ ...r, messages: [...r.messages, post] }))
   }
@@ -1205,3 +1218,6 @@ export async function submitBrief(
     finish()
   }
 }
+
+// botStore hydrates history without importing roomStore (which imports botStore).
+setSpontaneousForwarder(appendSpontaneousBotMessage)
