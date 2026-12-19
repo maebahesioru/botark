@@ -2535,6 +2535,7 @@ export const JA: Record<string, string> = {
   "Could not update vault file permissions. Check file access and try again.": "Vault ファイルの権限を更新できませんでした。ファイルのアクセス権を確認して再試行してください。",
   "Clipboard unavailable": "クリップボードを利用できません",
   "Invalid proxy host": "プロキシホストの形式が正しくありません",
+<<<<<<< HEAD
   "Ask every time": "毎回確認",
   "Block": "禁止",
   "Always blocked": "常にブロック",
@@ -2578,5 +2579,6 @@ export const JA: Record<string, string> = {
   "Category: {category} · Target: {target} ({account})": "カテゴリ：{category} · 対象：{target}（{account}）",
   "Category: {category} · Target: {target}": "カテゴリ：{category} · 対象：{target}",
   "MCP · {token}": "MCP · {token}",
-  "External AI · MCP": "外部 AI · MCP"
+  "External AI · MCP": "外部 AI · MCP",
+  "No advice yet": "まだ提案はありません"
 }

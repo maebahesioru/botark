@@ -2537,6 +2537,7 @@ export const KO: Record<string, string> = {
   "Could not update vault file permissions. Check file access and try again.": "금고 파일 권한을 업데이트하지 못했어요. 파일 접근 권한을 확인한 후 다시 시도하세요.",
   "Clipboard unavailable": "클립보드를 사용할 수 없어요",
   "Invalid proxy host": "프록시 호스트 형식이 올바르지 않아요",
+<<<<<<< HEAD
   "Ask every time": "매번 확인",
   "Block": "차단",
   "Always blocked": "항상 차단됨",
@@ -2580,5 +2581,6 @@ export const KO: Record<string, string> = {
   "Category: {category} · Target: {target} ({account})": "카테고리: {category} · 대상: {target}({account})",
   "Category: {category} · Target: {target}": "카테고리: {category} · 대상: {target}",
   "MCP · {token}": "MCP · {token}",
-  "External AI · MCP": "외부 AI · MCP"
+  "External AI · MCP": "외부 AI · MCP",
+  "No advice yet": "아직 제안이 없어요"
 }

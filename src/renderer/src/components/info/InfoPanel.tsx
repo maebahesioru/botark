@@ -10,6 +10,7 @@ import { ApprovalsSection } from '@/components/muse/ApprovalsSection'
 import { AgentDiagnosticSection } from '@/components/muse/AgentDiagnosticSection'
 import { ComputerSection } from '@/components/muse/ComputerSection'
 import { GoalsSection } from '@/components/muse/GoalsSection'
+import { IdeaCardsSection } from '@/components/muse/IdeaCardsSection'
 import {
   GrokAccountAuthSection,
   GrokAgentsAndRoomsSection,
@@ -458,6 +459,7 @@ function OpenInfoPanel({
                   bot.platformId === 'meta-muse' && bot.activeAccountId ? (
                     <>
                       <GoalsSection accountId={bot.activeAccountId} />
+                      <IdeaCardsSection accountId={bot.activeAccountId} />
                       <MemorySection accountId={bot.activeAccountId} />
                       <SkillsSection accountId={bot.activeAccountId} />
                     </>
