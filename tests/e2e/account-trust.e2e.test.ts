@@ -1,9 +1,7 @@
 import { readFileSync } from 'node:fs'
-import { mkdtemp, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { electronHarness } from './harness/electronMock'
+import { electronHarness, MockBrowserWindow } from './harness/electronMock'
 import { requireOrSkip, tryImportMain } from './harness/contractAdapters'
 
 vi.mock('electron', async () => {
@@ -17,19 +15,12 @@ import {
   installGoogleOAuthHeaderGuard,
   sanitizeGoogleRequestHeaders
 } from '@main/googleOAuthUaGuard'
-import {
-  applyProxyToPartition,
-  clearProxyConfig,
-  importProxyPool,
-  loadProxyConfig,
-  ProxyConfigUnreadableError,
-  saveProxyConfig
-} from '@main/muse/accountProxy'
+import { importProxyPool } from '@main/muse/accountProxy'
 import { planPoolAssignment, releasePoolSlot } from '@shared/proxyPool'
 import { cancelDotLogin, openDotLoginWindow } from '@main/dot/dotLogin'
 import { importDotCredentialsFromRaw } from '@main/dot/dotClient'
 import { cancelHarkLogin, openHarkLoginWindow } from '@main/hark/harkLogin'
-import { getProfile, preparedSessionForAccount } from '@main/hark/harkClient'
+import { getProfile } from '@main/hark/harkClient'
 import { openGrokLoginWindow } from '@main/grok/grokLogin'
 import { openAntigravityLoginWindow } from '@main/antigravity/antigravityLogin'
 import { partitionForAccount, WebContentsViewManager } from '@main/webContentsViewManager'
@@ -452,27 +443,38 @@ describe('Area 1: Account Login Trust, Online Sync & Multi-Account Isolation', (
   })
 
   it('E2E-T2-A1-03: Fail-Closed Proxy on Corrupt Ciphertext / Keychain Denial', async () => {
+    // Isolate module-level proxy store/decrypt caches and locks from earlier cases in this file.
+    vi.resetModules()
+    const { writeJsonAtomic } = await import('@main/jsonFile')
+    const {
+      applyProxyToPartition: applyProxyFresh,
+      clearProxyConfig: clearProxyFresh,
+      loadProxyConfig: loadProxyFresh,
+      saveProxyConfig: saveProxyFresh,
+      ProxyConfigUnreadableError: ProxyUnreadableFresh
+    } = await import('@main/muse/accountProxy')
+    const { preparedSessionForAccount: preparedSessionFresh } = await import('@main/hark/harkClient')
+
     const dir = electronHarness.userDataDir
-    await writeFile(
-      join(dir, 'muse-account-proxy.json'),
-      JSON.stringify({ acc_corrupt: { enc: Buffer.from('BAD_DATA').toString('base64') } }),
-      'utf8'
-    )
+    const storeFile = join(dir, 'muse-account-proxy.json')
+    writeJsonAtomic(storeFile, { acc_corrupt: { enc: Buffer.from('BAD_DATA').toString('base64') } })
+    expect(readFileSync(storeFile, 'utf8')).toContain('acc_corrupt')
 
     const ses = electronHarness.getSession(partitionForAccount('acc_corrupt'))
     const fetchSpy = vi.fn()
     ses.fetchResponder = fetchSpy
 
-    await expect(applyProxyToPartition('acc_corrupt')).rejects.toBeInstanceOf(ProxyConfigUnreadableError)
-    await expect(preparedSessionForAccount('acc_corrupt')).rejects.toBeInstanceOf(ProxyConfigUnreadableError)
+    await expect(loadProxyFresh('acc_corrupt')).rejects.toBeInstanceOf(ProxyUnreadableFresh)
+    await expect(applyProxyFresh('acc_corrupt')).rejects.toBeInstanceOf(ProxyUnreadableFresh)
+    await expect(preparedSessionFresh('acc_corrupt')).rejects.toBeInstanceOf(ProxyUnreadableFresh)
     expect(ses.setProxyCalls.some((p) => p.proxyRules === 'http://127.0.0.1:9')).toBe(true)
     expect(fetchSpy).not.toHaveBeenCalled()
 
-    await saveProxyConfig('acc_good_toggle', { mode: 'http', host: '127.0.0.1', port: 8888 })
+    await saveProxyFresh('acc_good_toggle', { mode: 'http', host: '127.0.0.1', port: 8888 })
     electronHarness.encryptionAvailable = false
-    await expect(loadProxyConfig('acc_good_toggle')).rejects.toBeInstanceOf(ProxyConfigUnreadableError)
+    await expect(loadProxyFresh('acc_good_toggle')).rejects.toBeInstanceOf(ProxyUnreadableFresh)
     electronHarness.encryptionAvailable = true
-    await clearProxyConfig('acc_good_toggle')
+    await clearProxyFresh('acc_good_toggle')
   })
 
   it('E2E-T2-A1-04: cancelLogin Clean-Abort When No Credentials Saved', async () => {
@@ -497,7 +499,6 @@ describe('Area 1: Account Login Trust, Online Sync & Multi-Account Isolation', (
   })
 
   it('E2E-T2-A1-05: Disallowed External Popup Isolation', async () => {
-    const { MockBrowserWindow } = await import('./harness/electronMock')
     const dotAcc = 'acc_dot_external_popup'
     void openDotLoginWindow(dotAcc)
     await new Promise((r) => setTimeout(r, 20))

@@ -21,6 +21,7 @@ npm run dev
 ```bash
 npm run typecheck
 npm test
+npm run test:e2e
 npm run build
 ```
 

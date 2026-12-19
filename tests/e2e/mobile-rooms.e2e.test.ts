@@ -2,12 +2,38 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { adapterRegistry } from '@adapters/registry'
 import type { AdapterListener, OutgoingMessage, PlatformAdapter } from '@adapters/types'
-import { parsePairingUri, type MobileRelayCommand, type MobileRoomCreateCommand, type MobileRoomCreateResult, type MobileRoomSendCommand, type MobileSendCommand, type MobileWorkspaceSnapshot } from '@shared/mobileSync'
+import {
+  applyMobileSnapshotPatch,
+  parsePairingUri,
+  type MobileRelayCommand,
+  type MobileRoomCreateCommand,
+  type MobileRoomCreateResult,
+  type MobileRoomSendCommand,
+  type MobileSendCommand,
+  type MobileWorkspaceSnapshot,
+  type MobileWorkspaceSnapshotPatch,
+  type MobileWorkspaceSnapshotUpdate
+} from '@shared/mobileSync'
 import { MobileSyncServer } from '@main/mobileSync/mobileSyncServer'
 import { addRoom, roomRunFinished, useRooms } from '@/rooms/roomStore'
 import { startMobileSyncBridge } from '@/services/mobileSyncBridge'
 import { useBotStore } from '@/store/botStore'
 import type { Bot } from '@/types'
+
+function createMobileSyncIpcStub(getServer: () => MobileSyncServer) {
+  const pushSnapshot = vi.fn((update: MobileWorkspaceSnapshotUpdate) => {
+    const { snapshotRequestId, publishSnapshot, syncEpoch, syncRevision, ...workspace } = update
+    const sync = {
+      epoch: typeof syncEpoch === 'string' ? syncEpoch : undefined,
+      revision: typeof syncRevision === 'number' ? syncRevision : undefined
+    }
+    getServer().updateSnapshot(workspace, snapshotRequestId ? Boolean(publishSnapshot) : true, sync)
+  })
+  const pushSnapshotPatch = vi.fn((patch: MobileWorkspaceSnapshotPatch) => {
+    getServer().applySnapshotPatch(patch)
+  })
+  return { pushSnapshot, pushSnapshotPatch }
+}
 
 function createMockAgent(
   id: PlatformAdapter['id'],
@@ -128,11 +154,13 @@ describe('Mobile collaboration rooms continuation (Issue #110)', () => {
       onStateChange: (st) => stateListener?.(st)
     })
 
+    const { pushSnapshot, pushSnapshotPatch } = createMobileSyncIpcStub(() => server!)
     vi.stubGlobal('window', {
       electron: {
         mobileSync: {
           getState: async () => server!.getState(),
-          pushSnapshot: (snap: MobileWorkspaceSnapshot) => server!.updateSnapshot(snap),
+          pushSnapshot,
+          pushSnapshotPatch,
           pushEvent: (ev: import('@shared/mobileSync').MobileBridgeLiveEvent) => server!.broadcastLiveEvent(ev),
           onStateChanged: (cb: typeof stateListener) => { stateListener = cb; return () => { stateListener = undefined } },
           onCommand: (cb: typeof commandListener) => { commandListener = cb; return () => { commandListener = undefined } },
@@ -167,6 +195,8 @@ describe('Mobile collaboration rooms continuation (Issue #110)', () => {
 
     const ws = new WebSocket(`ws://127.0.0.1:${started.port}/api/mobile/v1/ws?token=${encodeURIComponent(paired.deviceToken)}`)
     const snapshots: MobileWorkspaceSnapshot[] = []
+    const frameTypes: string[] = []
+    const frameRevisions: Array<number | undefined> = []
     let sawRunningTurn = false
     try {
       await new Promise<void>((resolve, reject) => {
@@ -174,7 +204,11 @@ describe('Mobile collaboration rooms continuation (Issue #110)', () => {
         const watchdog = setTimeout(() => reject(new Error('Timed out waiting for final room snapshot over WebSocket')), 8_000)
         ws.once('error', (e) => { clearTimeout(watchdog); reject(e) })
         ws.on('message', (raw) => {
-          const env = JSON.parse(String(raw)) as { type: string; snapshot?: MobileWorkspaceSnapshot }
+          const env = JSON.parse(String(raw)) as { type: string; snapshot?: MobileWorkspaceSnapshot; snapshotRevision?: number }
+          if (env.type === 'snapshot' || env.type === 'snapshot_patch') {
+            frameTypes.push(env.type)
+            frameRevisions.push(env.snapshotRevision)
+          }
           if (env.type !== 'snapshot' || !env.snapshot) return
           snapshots.push(env.snapshot)
           if (env.snapshot.rooms?.[0]?.running) sawRunningTurn = true
@@ -196,6 +230,12 @@ describe('Mobile collaboration rooms continuation (Issue #110)', () => {
         })
       })
       await roomRunFinished(room.id)
+
+      // The renderer bridge emits incremental patches, while this legacy client
+      // (no `snapshot-patch-v1` capability) still receives full unversioned snapshots.
+      expect(pushSnapshotPatch).toHaveBeenCalled()
+      expect(frameTypes).toEqual(snapshots.map(() => 'snapshot'))
+      expect(frameRevisions.every((rev) => rev === undefined)).toBe(true)
 
       const finalRoom = snapshots.at(-1)?.rooms?.[0]
       expect(sawRunningTurn).toBe(true)
@@ -221,7 +261,7 @@ describe('Mobile collaboration rooms continuation (Issue #110)', () => {
 
   it('creates a room from the phone with an initial goal and streams the full collaboration to [FINAL]', async () => {
     const grok = createMockAgent('grok', 'Grok', () => '@Muse 审阅 请补充边界条件')
-    const muse = createMockAgent('meta-muse', 'Muse', () => '[FINAL]\n方案已互审通过。', 30)
+    const muse = createMockAgent('meta-muse', 'Muse', () => '[FINAL]\n方案已互审通过。', 850)
     vi.spyOn(adapterRegistry, 'list').mockReturnValue([grok, muse])
     vi.spyOn(adapterRegistry, 'get').mockImplementation((id) => (id === 'grok' ? grok : id === 'meta-muse' ? muse : undefined))
 
@@ -246,11 +286,13 @@ describe('Mobile collaboration rooms continuation (Issue #110)', () => {
       onStateChange: (st) => stateListener?.(st)
     })
 
+    const { pushSnapshot, pushSnapshotPatch } = createMobileSyncIpcStub(() => server!)
     vi.stubGlobal('window', {
       electron: {
         mobileSync: {
           getState: async () => server!.getState(),
-          pushSnapshot: (snap: MobileWorkspaceSnapshot) => server!.updateSnapshot(snap),
+          pushSnapshot,
+          pushSnapshotPatch,
           pushEvent: (ev: import('@shared/mobileSync').MobileBridgeLiveEvent) => server!.broadcastLiveEvent(ev),
           onStateChanged: (cb: typeof stateListener) => { stateListener = cb; return () => { stateListener = undefined } },
           onCommand: () => () => undefined,
@@ -267,7 +309,7 @@ describe('Mobile collaboration rooms continuation (Issue #110)', () => {
     const pair = parsePairingUri(started.pairUri!)!
     const base = `http://127.0.0.1:${started.port}`
 
-    const pairRes = await fetch(`${base}/api/mobile/v1/pair?caps=orca-platform-v1,room-create-v1`, {
+    const pairRes = await fetch(`${base}/api/mobile/v1/pair?caps=orca-platform-v1,room-create-v1,snapshot-patch-v1`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pairToken: pair.token, deviceName: 'Test Android', deviceModel: 'Android' })
@@ -276,61 +318,161 @@ describe('Mobile collaboration rooms continuation (Issue #110)', () => {
     const paired = (await pairRes.json()) as { deviceToken: string; capabilities?: string[] }
     expect(paired.capabilities).toEqual(['room-create-v1'])
 
-    const ws = new WebSocket(`ws://127.0.0.1:${started.port}/api/mobile/v1/ws?token=${encodeURIComponent(paired.deviceToken)}&caps=orca-platform-v1,room-create-v1`)
-    const snapshots: MobileWorkspaceSnapshot[] = []
-    try {
-      const roomId = await new Promise<string>((resolve, reject) => {
-        let sentCreate = false
-        const watchdog = setTimeout(() => reject(new Error('Timed out waiting for created room over WebSocket')), 8_000)
-        ws.once('error', (e) => { clearTimeout(watchdog); reject(e) })
-        ws.on('message', (raw) => {
-          const env = JSON.parse(String(raw)) as { type: string; snapshot?: MobileWorkspaceSnapshot; capabilities?: string[] }
-          if (env.type !== 'snapshot' || !env.snapshot) return
-          expect(env.capabilities).toEqual(['room-create-v1'])
-          snapshots.push(env.snapshot)
-          if (!sentCreate) {
-            sentCreate = true
-            void fetch(`${base}/api/mobile/v1/rooms`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${paired.deviceToken}` },
-              body: JSON.stringify({
-                title: '手机发起互审',
-                goal: '@Grok 研究 请和 @Muse 审阅 一起检查方案',
-                memberIds: ['bot_grok', 'bot_muse'],
-                mode: 'manual',
-                turnLimit: 6,
-                clientRequestId: 'and_roomcreate_e2e_1'
-              })
-            }).then(async (res) => {
-              const json = await res.json() as { ok: boolean; roomId?: string }
-              if (res.status !== 201 || !json.roomId) {
-                clearTimeout(watchdog)
-                reject(new Error(`Room create failed with HTTP ${res.status}`))
-                return
-              }
-              clearTimeout(watchdog)
-              resolve(json.roomId)
-            }, (err) => { clearTimeout(watchdog); reject(err) })
-          }
+    const wsUrl = `ws://127.0.0.1:${started.port}/api/mobile/v1/ws?token=${encodeURIComponent(paired.deviceToken)}`
+    const legacyWs = new WebSocket(wsUrl)
+    let ws: WebSocket | undefined
+
+    let baseSnapshot: MobileWorkspaceSnapshot | undefined
+    let baseRevision: number | undefined
+    let syncEpoch: string | undefined
+    let sawRunningRoom = false
+    let partialRoomDeltas = 0
+    const patches: MobileWorkspaceSnapshotPatch[] = []
+    const revisionErrors: string[] = []
+    const extraFullSnapshots: MobileWorkspaceSnapshot[] = []
+    const legacyFrames: Array<{ type: string; snapshot?: MobileWorkspaceSnapshot; snapshotRevision?: number }> = []
+
+    const waitForMessage = (socket: WebSocket, onFrame: (raw: WebSocket.RawData) => boolean) =>
+      new Promise<void>((resolve, reject) => {
+        const watchdog = setTimeout(() => reject(new Error('Timed out waiting for initial WebSocket snapshot')), 8_000)
+        socket.once('error', (e) => { clearTimeout(watchdog); reject(e) })
+        socket.on('message', (raw) => {
+          if (!onFrame(raw)) return
+          clearTimeout(watchdog)
+          resolve()
         })
       })
 
-      await vi.waitFor(async () => {
-        const room = useRooms.getState().rooms.find((r) => r.id === roomId)
-        expect(room?.finalId).toBeTruthy()
-        await roomRunFinished(roomId)
-      }, { timeout: 5_000 })
+    try {
+      // Connect the legacy client first: each new socket triggers a renderer
+      // refresh that advances syncRevision, so the patch client must receive
+      // the latest base revision before incremental patches begin.
+      await waitForMessage(legacyWs, (raw) => {
+        const env = JSON.parse(String(raw)) as { type: string; snapshot?: MobileWorkspaceSnapshot; snapshotRevision?: number }
+        if (env.type !== 'snapshot' && env.type !== 'snapshot_patch') return false
+        legacyFrames.push(env)
+        return env.type === 'snapshot' && Boolean(env.snapshot)
+      })
 
-      const desktopRoom = useRooms.getState().rooms.find((r) => r.id === roomId)
-      expect(desktopRoom?.title).toBe('手机发起互审')
-      expect(desktopRoom?.messages.map((m) => [m.author, m.text])).toEqual([
+      ws = new WebSocket(`${wsUrl}&caps=orca-platform-v1,room-create-v1,snapshot-patch-v1`)
+      const patchWs = ws
+      await waitForMessage(patchWs, (raw) => {
+        const env = JSON.parse(String(raw)) as {
+          type: string
+          snapshot?: MobileWorkspaceSnapshot
+          snapshotRevision?: number
+          capabilities?: string[]
+          patch?: MobileWorkspaceSnapshotPatch
+        }
+        if (env.type === 'snapshot' && env.snapshot) {
+          if (!baseSnapshot) {
+            expect(env.capabilities).toEqual(['room-create-v1'])
+            expect(typeof env.snapshotRevision).toBe('number')
+            baseSnapshot = env.snapshot
+            baseRevision = env.snapshotRevision
+            return true
+          }
+          extraFullSnapshots.push(env.snapshot)
+          return false
+        }
+        if (env.type !== 'snapshot_patch' || !env.patch) return false
+        if (baseSnapshot === undefined || baseRevision === undefined) {
+          revisionErrors.push('Received snapshot_patch before base snapshot')
+          return false
+        }
+        if (env.patch.baseRevision !== baseRevision) {
+          revisionErrors.push(`Expected baseRevision ${baseRevision}, got ${env.patch.baseRevision}`)
+        }
+        if (syncEpoch === undefined) syncEpoch = env.patch.epoch
+        else if (env.patch.epoch !== syncEpoch) revisionErrors.push(`Unexpected epoch ${env.patch.epoch}`)
+        baseRevision = env.patch.revision
+        patches.push(env.patch)
+        if (env.patch.rooms?.upsert.some((room) => !('title' in room))) partialRoomDeltas++
+        baseSnapshot = applyMobileSnapshotPatch(baseSnapshot, env.patch)
+        if (baseSnapshot.rooms?.some((room) => room.running)) sawRunningRoom = true
+        return false
+      })
+
+      const fullSnapshotsBeforeCreate = pushSnapshot.mock.calls.length
+      const createRes = await fetch(`${base}/api/mobile/v1/rooms`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${paired.deviceToken}` },
+        body: JSON.stringify({
+          title: '手机发起互审',
+          goal: '@Grok 研究 请和 @Muse 审阅 一起检查方案',
+          memberIds: ['bot_grok', 'bot_muse'],
+          mode: 'manual',
+          turnLimit: 6,
+          clientRequestId: 'and_roomcreate_e2e_1'
+        })
+      })
+      const created = await createRes.json() as { ok: boolean; roomId?: string }
+      expect(createRes.status).toBe(201)
+      expect(created.roomId).toBeTruthy()
+      const roomId = created.roomId!
+
+      await vi.waitFor(async () => {
+        const patchedRoom = baseSnapshot?.rooms?.find((r) => r.id === roomId)
+        const legacyRoom = legacyFrames.at(-1)?.snapshot?.rooms?.find((r) => r.id === roomId)
+        expect(patchedRoom?.isFinal).toBe(true)
+        expect(legacyRoom?.isFinal).toBe(true)
+        await roomRunFinished(roomId)
+      }, { timeout: 8_000 })
+
+      // The bridge sent a single base snapshot per refresh, then only incremental patches.
+      expect(revisionErrors).toEqual([])
+      expect(extraFullSnapshots).toEqual([])
+      expect(pushSnapshot).toHaveBeenCalledTimes(fullSnapshotsBeforeCreate)
+      expect(pushSnapshotPatch).toHaveBeenCalledTimes(patches.length)
+      expect(patches.length).toBeGreaterThanOrEqual(2)
+
+      // Room creation arrives as a full room upsert in the first patch; live turn
+      // progress streams as partial room deltas before the final [FINAL] patch.
+      expect(patches[0]).toMatchObject({
+        epoch: syncEpoch,
+        rooms: {
+          upsert: [
+            {
+              id: roomId,
+              title: '手机发起互审',
+              running: true,
+              isFinal: false,
+              messages: [{ author: 'User', text: '@Grok 研究 请和 @Muse 审阅 一起检查方案' }]
+            }
+          ],
+          remove: []
+        }
+      })
+      expect(sawRunningRoom).toBe(true)
+      expect(partialRoomDeltas).toBeGreaterThanOrEqual(1)
+
+      // Legacy clients on the same broadcast receive only full, unversioned snapshots.
+      expect(legacyFrames.length).toBeGreaterThanOrEqual(3)
+      expect(legacyFrames.every((f) => f.type === 'snapshot' && f.snapshotRevision === undefined)).toBe(true)
+
+      const expectedMessages = [
         ['User', '@Grok 研究 请和 @Muse 审阅 一起检查方案'],
         ['Grok 研究', '@Muse 审阅 请补充边界条件'],
         ['Muse 审阅', '[FINAL]\n方案已互审通过。']
-      ])
+      ]
+      const patchedFinalRoom = baseSnapshot?.rooms?.find((r) => r.id === roomId)
+      const legacyFinalRoom = legacyFrames.at(-1)?.snapshot?.rooms?.find((r) => r.id === roomId)
+      for (const synced of [patchedFinalRoom, legacyFinalRoom]) {
+        expect(synced?.isFinal).toBe(true)
+        expect(synced?.running).toBe(false)
+        expect(synced?.taskCounts.done).toBe(2)
+        expect(synced?.messages.map((m) => [m.author, m.text])).toEqual(expectedMessages)
+      }
+      expect(patchedFinalRoom).toEqual(legacyFinalRoom)
+
+      const desktopRoom = useRooms.getState().rooms.find((r) => r.id === roomId)
+      expect(desktopRoom?.title).toBe('手机发起互审')
+      expect(desktopRoom?.messages.map((m) => [m.author, m.text])).toEqual(expectedMessages)
+      expect(patchedFinalRoom?.messages.at(-1)?.id).toBe(desktopRoom?.finalId)
       expect(grok.prompts[0]).toContain('Collaboration room: 手机发起互审')
     } finally {
-      ws.terminate()
+      ws?.terminate()
+      legacyWs.terminate()
     }
   })
 
@@ -360,11 +502,13 @@ describe('Mobile collaboration rooms continuation (Issue #110)', () => {
       onStateChange: (st) => stateListener?.(st)
     })
 
+    const { pushSnapshot, pushSnapshotPatch } = createMobileSyncIpcStub(() => server!)
     vi.stubGlobal('window', {
       electron: {
         mobileSync: {
           getState: async () => server!.getState(),
-          pushSnapshot: (snap: MobileWorkspaceSnapshot) => server!.updateSnapshot(snap),
+          pushSnapshot,
+          pushSnapshotPatch,
           pushEvent: (ev: import('@shared/mobileSync').MobileBridgeLiveEvent) => server!.broadcastLiveEvent(ev),
           onStateChanged: (cb: typeof stateListener) => { stateListener = cb; return () => { stateListener = undefined } },
           onCommand: () => () => undefined,

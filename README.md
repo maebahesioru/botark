@@ -278,6 +278,7 @@ npm run dev
 | `npm run dev` | Start Electron main, preload, and React renderer with hot reload |
 | `npm run typecheck` | Type-check Node and renderer TypeScript targets |
 | `npm test` | Run the Vitest unit test suite |
+| `npm run test:e2e` | Run the Node end-to-end test suite (`tests/e2e/`) |
 | `npm run build` | Build production bundles into `out/` |
 | `npm run build:site` | Build the interactive showcase website (`site/`) |
 | `npm run dist:mac` / `npm run dist:win` | Package macOS `.dmg` + `.zip` or Windows `.exe` installers |

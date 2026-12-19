@@ -102,6 +102,18 @@ module.exports = {
     // Keep the user's data (accounts, sessions) on uninstall.
     deleteAppDataOnUninstall: false
   },
+  linux: {
+    target: [
+      { target: 'AppImage', arch: ['x64'] },
+      { target: 'deb', arch: ['x64'] }
+    ],
+    icon: 'build/icon.png',
+    category: 'Development',
+    maintainer: 'BotArk contributors <botark@users.noreply.github.com>',
+    executableName: 'botark',
+    synopsis: 'All your personal AI agents in one native desktop workspace',
+    artifactName: '${productName}-${version}-linux-${arch}.${ext}'
+  },
   publish: [
     {
       provider: 'github',
