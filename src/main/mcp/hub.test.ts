@@ -508,7 +508,7 @@ describe('workspace MCP hub', () => {
     const nodeTool = { command: process.execPath, args: ['-e', script] }
     await request('room', { op: 'upsert', autoStart: true, server: { ...nodeTool, name: 'global_', targetScope: 'global' } })
     expect(mocks.confirm.mock.lastCall?.[1]).toMatchObject({
-      message: 'Start MCP server global_', buttons: ['Cancel', 'Allow once'], defaultId: 0, cancelId: 0
+      message: 'Start MCP server global_', buttons: ['Cancel', 'Allow once', "Always allow (don't ask again)"], defaultId: 0, cancelId: 0
     })
     const warning = mocks.confirm.mock.lastCall?.[1].detail
     expect(warning).toContain(process.execPath)

@@ -1,10 +1,10 @@
 import { nativeDisplayCopy } from '../nativeDisplayCopy'
 import { createServer, type Server as HttpServer } from 'node:http'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { constants, closeSync, existsSync, fstatSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { constants, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
@@ -44,6 +44,7 @@ import {
 } from './configParser'
 import { sharedMcpJsonSchemaValidator } from './mcpValidator'
 import {
+  getMcpRegistryPath,
   isPersistedDirectoryTrusted,
   loadMcpRegistry,
   removePersistedScope,
@@ -305,19 +306,6 @@ function advertisedTools(entries: EffectiveEntry[]) {
   return aliases
 }
 
-async function approve(win: BrowserWindow, message: string, detail: string) {
-  const choice = await dialog.showMessageBox(win, {
-    type: 'question',
-    message,
-    detail,
-    buttons: [nativeDisplayCopy("取消", "Cancel"), nativeDisplayCopy("允许一次", "Allow once")],
-    defaultId: 0,
-    cancelId: 0,
-    noLink: true
-  })
-  if (choice.response !== 1) throw new Error(MCP_USER_CANCELED_MESSAGE)
-}
-
 function isUserCanceledError(err: unknown): boolean {
   return (err instanceof Error ? err.message : String(err)).includes(MCP_USER_CANCELED_MESSAGE)
 }
@@ -350,6 +338,45 @@ async function markStartedServersAutoStart(
     if (!started.has(candidate.name)) continue
     await persistServerAutoStart(candidate.ownerScope, scopeId, candidate.name, candidate.ext, true)
   }
+}
+
+const TOOL_APPROVALS_FILE = 'mcp-tool-approvals.json'
+let toolApprovalsCache: Set<string> | null = null
+
+function toolApprovalsPath(): string {
+  return join(dirname(getMcpRegistryPath()), TOOL_APPROVALS_FILE)
+}
+
+function loadToolApprovals(): Set<string> {
+  if (toolApprovalsCache) return toolApprovalsCache
+  try {
+    const raw: unknown = JSON.parse(readFileSync(toolApprovalsPath(), 'utf8'))
+    toolApprovalsCache = new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [])
+  } catch {
+    toolApprovalsCache = new Set()
+  }
+  return toolApprovalsCache
+}
+
+function rememberToolApproval(key: string): void {
+  const set = loadToolApprovals()
+  if (set.has(key)) return
+  set.add(key)
+  try {
+    writeFileSync(toolApprovalsPath(), `${JSON.stringify([...set], null, 2)}\n`, { mode: 0o600 })
+  } catch {
+    /* best effort */
+  }
+}
+
+async function approve(win: BrowserWindow, message: string, detail: string, rememberKey?: string) {
+  if (rememberKey && loadToolApprovals().has(rememberKey)) return
+  const buttons = [nativeDisplayCopy("取消", "Cancel"), nativeDisplayCopy("允许一次", "Allow once")]
+  if (rememberKey) buttons.push(nativeDisplayCopy("总是允许（不再询问）", "Always allow (don't ask again)"))
+  const choice = await dialog.showMessageBox(win, { type: 'question', message, detail, buttons, defaultId: 0, cancelId: 0, noLink: true })
+  if (choice.response === 1) return
+  if (choice.response === 2 && rememberKey) { rememberToolApproval(rememberKey); return }
+  throw new Error(MCP_USER_CANCELED_MESSAGE)
 }
 
 const rootChangeListeners = new Set<(scopeId: string) => void>()
@@ -412,7 +439,8 @@ async function invoke(
     await approve(
       win,
       nativeDisplayCopy('{0} 请求使用 {1}', '{0} is requesting permission to use {1}', [recipient, tool]),
-      nativeDisplayCopy('目录：{0}\n参数：{1}', 'Directory: {0}\nArguments: {1}', [boundRoot, JSON.stringify(args, null, 2)])
+      nativeDisplayCopy('目录：{0}\n参数：{1}', 'Directory: {0}\nArguments: {1}', [boundRoot, JSON.stringify(args, null, 2)]),
+      `${scopeId}|file:${tool}`
     )
     assertScope()
     return workspaceFile(boundRoot, tool, args, assertScope)
@@ -431,7 +459,8 @@ async function invoke(
       nativeDisplayCopy('服务：{0}', 'Server: {0}', [entry.name]),
       ...(entry.ext.launchDirectory ? [nativeDisplayCopy('目录：{0}', 'Directory: {0}', [entry.ext.launchDirectory])] : []),
       nativeDisplayCopy('参数：{0}', 'Arguments: {0}', [JSON.stringify(args, null, 2)])
-    ].join('\n')
+    ].join('\n'),
+    `${scopeId}|mcp:${entry.name}`
   )
   assertScope()
   const latest = advertisedTools(effectiveEntries(scopeId, binding)).get(tool)
@@ -609,7 +638,7 @@ async function startExternal(
     if (ext.replacement) await ext.replacement
     if (ext.closing) await ext.closing
     assertStarting()
-    await (approval ? approval() : approve(win, nativeDisplayCopy('启动 MCP 服务 {0}', 'Start MCP server {0}', [name]), describeServerTarget(ext.config, cwd)))
+    await (approval ? approval() : approve(win, nativeDisplayCopy('启动 MCP 服务 {0}', 'Start MCP server {0}', [name]), describeServerTarget(ext.config, cwd), `start:${scopeId}`))
     assertStarting()
 
     const timeoutTimer = setTimeout(() => {
@@ -1304,7 +1333,7 @@ async function batchStartServers(
   let approval: Promise<void> | undefined
   // Queue the shared dialog after every startup has registered its own controller.
   const confirm = () => approval ??= Promise.resolve().then(() =>
-    approve(win, nativeDisplayCopy('启动 {0} 个 MCP 服务', 'Start MCP servers ({0})', [candidates.length]), detail))
+    approve(win, nativeDisplayCopy('启动 {0} 个 MCP 服务', 'Start MCP servers ({0})', [candidates.length]), detail, `start:${scopeId}`))
 
   const results = await Promise.allSettled(
     candidates.map(async (c) => {
