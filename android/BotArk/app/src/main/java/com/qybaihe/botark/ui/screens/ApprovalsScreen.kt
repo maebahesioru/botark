@@ -1,5 +1,6 @@
 package com.qybaihe.botark.ui.screens
 
+import com.qybaihe.botark.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,7 +80,7 @@ fun ApprovalsScreen(
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
         ) {
             Text(
-                text = if (useDecisions) "决策收件箱" else "审批",
+                text = if (useDecisions) tr("决策收件箱") else tr("审批"),
                 fontSize = 19.sp,
                 fontFamily = ArkSansFamily,
                 fontWeight = FontWeight.Bold,
@@ -110,7 +111,7 @@ fun ApprovalsScreen(
                         modifier = Modifier.size(34.dp)
                     )
                     Text(
-                        if (useDecisions) "暂无待处理决策" else "暂无待审批",
+                        if (useDecisions) tr("暂无待处理决策") else tr("暂无待审批"),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         color = palette.textSecondary

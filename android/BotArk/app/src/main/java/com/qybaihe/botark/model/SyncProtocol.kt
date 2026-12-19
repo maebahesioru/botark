@@ -1,5 +1,6 @@
 package com.qybaihe.botark.model
 
+import com.qybaihe.botark.tr
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -57,22 +58,22 @@ enum class PlatformId(
 
     val standaloneSubtitle: String
         get() = when (this) {
-            ANTIGRAVITY -> "Google 云端 Agent"
-            META_MUSE -> "Meta 个人智能体"
+            ANTIGRAVITY -> tr("Google 云端 Agent")
+            META_MUSE -> tr("Meta 个人智能体")
             GROK -> "xAI Grok"
             DOT -> "OpenAI Dot"
-            HARK -> "Hark 个人助手"
-            CUE -> "Manus Cue 个人智能体"
-            HERMES -> "开源 SSE 网关"
-            ORCA -> "本机 / 配对主机 Orca Bot"
+            HARK -> tr("Hark 个人助手")
+            CUE -> tr("Manus Cue 个人智能体")
+            HERMES -> tr("开源 SSE 网关")
+            ORCA -> tr("本机 / 配对主机 Orca Bot")
         }
 
     val standaloneTag: String
         get() = when (this) {
-            HERMES -> "原生直连"
+            HERMES -> tr("原生直连")
             // Orca is configured on the desktop and only synced to the phone.
-            ORCA -> "桌面同步"
-            else -> "独立登录"
+            ORCA -> tr("桌面同步")
+            else -> tr("独立登录")
         }
 
     companion object {

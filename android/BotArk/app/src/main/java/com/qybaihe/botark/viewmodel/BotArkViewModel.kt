@@ -1,5 +1,6 @@
 package com.qybaihe.botark.viewmodel
 
+import com.qybaihe.botark.tr
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -138,11 +139,11 @@ data class BotArkUiState(
     }
 
     fun shortTransportLabel(forBot: SyncedBot): String {
-        if (forBot.isStandaloneWeb) return "独立直连"
+        if (forBot.isStandaloneWeb) return tr("独立直连")
         val cs = connectionState
-        if (cs is BridgeConnectionState.Connected) return "${cs.hostName} · 桥接"
-        if (directCredential(forBot) != null) return "Hermes 直连"
-        return "离线"
+        if (cs is BridgeConnectionState.Connected) return tr("${cs.hostName} · 桥接")
+        if (directCredential(forBot) != null) return tr("Hermes 直连")
+        return tr("离线")
     }
 
     val canCreateRooms: Boolean
@@ -166,19 +167,19 @@ data class BotArkUiState(
         ): String? {
             val cleaned = memberIds.map { it.trim() }
             if (cleaned.any { it.isEmpty() } || cleaned.toSet().size != cleaned.size) {
-                return "每位成员只能选择一次"
+                return tr("每位成员只能选择一次")
             }
             if (cleaned.size !in CreateRoomRequest.MIN_MEMBERS..CreateRoomRequest.MAX_MEMBERS) {
-                return "请选择 ${CreateRoomRequest.MIN_MEMBERS}–${CreateRoomRequest.MAX_MEMBERS} 位成员"
+                return tr("请选择 ${CreateRoomRequest.MIN_MEMBERS}–${CreateRoomRequest.MAX_MEMBERS} 位成员")
             }
             if (title.trim().length > CreateRoomRequest.TITLE_MAX_CHARS) {
-                return "群聊名称最多 ${CreateRoomRequest.TITLE_MAX_CHARS} 个字符"
+                return tr("群聊名称最多 ${CreateRoomRequest.TITLE_MAX_CHARS} 个字符")
             }
             if (goal.trim().length > CreateRoomRequest.GOAL_MAX_CHARS) {
-                return "任务目标最多 ${CreateRoomRequest.GOAL_MAX_CHARS} 个字符"
+                return tr("任务目标最多 ${CreateRoomRequest.GOAL_MAX_CHARS} 个字符")
             }
             if (turnLimit !in CreateRoomRequest.MIN_TURN_LIMIT..CreateRoomRequest.MAX_TURN_LIMIT) {
-                return "轮数上限须为 ${CreateRoomRequest.MIN_TURN_LIMIT}–${CreateRoomRequest.MAX_TURN_LIMIT} 轮"
+                return tr("轮数上限须为 ${CreateRoomRequest.MIN_TURN_LIMIT}–${CreateRoomRequest.MAX_TURN_LIMIT} 轮")
             }
             return null
         }
@@ -226,7 +227,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
     fun pair(rawUri: String, onSuccess: () -> Unit = {}) {
         val payload = PairingPayload.parse(rawUri)
         if (payload == null) {
-            _uiState.update { it.copy(lastError = "二维码格式无效，请扫描电脑端 BotArk 配对码") }
+            _uiState.update { it.copy(lastError = tr("二维码格式无效，请扫描电脑端 BotArk 配对码")) }
             return
         }
         viewModelScope.launch {
@@ -251,7 +252,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
                 openLiveSocket(info)
                 onSuccess()
             } catch (e: Exception) {
-                _uiState.update { it.copy(pairingBusy = false, lastError = e.message ?: "配对失败") }
+                _uiState.update { it.copy(pairingBusy = false, lastError = e.message ?: tr("配对失败")) }
             }
         }
     }
@@ -334,7 +335,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
     fun importOfflineBundle(fileBytes: ByteArray, transferKey: String): Result<Int> {
         return runCatching {
             val outer = json.decodeFromString<OfflineSyncOuterBundle>(fileBytes.toString(Charsets.UTF_8))
-            require(outer.format == "botark-sync-v1") { "不支持的同步包格式：${outer.format}" }
+            require(outer.format == "botark-sync-v1") { tr("不支持的同步包格式：${outer.format}") }
             val plain = SyncCrypto.decryptAesGcmCombined(outer.payload, transferKey).toString(Charsets.UTF_8)
             val inner = json.decodeFromString<OfflineSyncInnerPayload>(plain)
             val merged = mergeDirectCreds(inner.directCredentials.orEmpty())
@@ -377,7 +378,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
 
         _uiState.update { state ->
             val snap = state.snapshot
-            val groups = if (snap.groups.isNotEmpty()) snap.groups else listOf(SyncedGroup("grp_standalone", "个人智能体"))
+            val groups = if (snap.groups.isNotEmpty()) snap.groups else listOf(SyncedGroup("grp_standalone", tr("个人智能体")))
             val groupId = groups.first().id
             val newAccounts = snap.accounts.toMutableMap().apply {
                 put(accountId, SyncedAccount(accountId, PlatformId.HERMES, displayName, normalized, ConnectionStatus.ONLINE))
@@ -431,7 +432,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
 
         _uiState.update { state ->
             val snap = state.snapshot
-            val groups = if (snap.groups.isNotEmpty()) snap.groups else listOf(SyncedGroup("grp_standalone", "个人智能体"))
+            val groups = if (snap.groups.isNotEmpty()) snap.groups else listOf(SyncedGroup("grp_standalone", tr("个人智能体")))
             val groupId = groups.first().id
             val resolvedBot = newBot.copy(groupId = groupId)
             val newAccounts = snap.accounts.toMutableMap().apply {
@@ -511,7 +512,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
                     throw e
                 } catch (e: Exception) {
                     updateLocalRelayMessage(bot.id, clientMsgId) {
-                        it.copy(delivery = "failed", error = e.message ?: "发送失败")
+                        it.copy(delivery = "failed", error = e.message ?: tr("发送失败"))
                     }
                 }
             }
@@ -520,7 +521,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
         appendOrUpdateMessage(bot.id, userMsg)
 
         if (attachments.isNotEmpty() && trimmed.isEmpty()) {
-            markDelivery(bot.id, clientMsgId, "failed", "发送图片或视频需要连接电脑端")
+            markDelivery(bot.id, clientMsgId, "failed", tr("发送图片或视频需要连接电脑端"))
             return
         }
 
@@ -582,14 +583,14 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        markDelivery(bot.id, clientMsgId, "failed", "电脑端未连接")
+        markDelivery(bot.id, clientMsgId, "failed", tr("电脑端未连接"))
     }
 
     fun stopGeneration(bot: SyncedBot) {
         directJobs.remove(bot.id)?.cancel()
         val desktop = _uiState.value.pairedDesktop
         if (desktop != null && _uiState.value.connectionState.isBridgeConnected) {
-            launchDesktopCommand("停止生成失败") {
+            launchDesktopCommand(tr("停止生成失败")) {
                 bridge.stopGeneration(desktop, bot.id)
                 setTyping(bot.id, false)
             }
@@ -601,7 +602,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
     fun startNewSession(bot: SyncedBot) {
         val desktop = _uiState.value.pairedDesktop
         if (desktop != null && _uiState.value.connectionState.isBridgeConnected) {
-            launchDesktopCommand("新建会话失败") { bridge.startNewSession(desktop, bot.id) }
+            launchDesktopCommand(tr("新建会话失败")) { bridge.startNewSession(desktop, bot.id) }
         } else {
             _uiState.update { st ->
                 val bots = st.snapshot.bots.map {
@@ -621,7 +622,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         val desktop = state.pairedDesktop
         if (desktop == null || !state.connectionState.isBridgeConnected) {
-            viewModelScope.launch { commandErrorChannel.send("请连接电脑端 BotArk 后在协作群中发消息") }
+            viewModelScope.launch { commandErrorChannel.send(tr("请连接电脑端 BotArk 后在协作群中发消息")) }
             return
         }
         val clientMsgId = "and_room_${UUID.randomUUID()}"
@@ -642,7 +643,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
                 throw e
             } catch (e: Exception) {
                 updateLocalRelayRoomMessage(roomId, clientMsgId) {
-                    it.copy(delivery = "failed", error = e.message ?: "发送失败")
+                    it.copy(delivery = "failed", error = e.message ?: tr("发送失败"))
                 }
             }
         }
@@ -651,7 +652,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
     fun stopRoom(roomId: String) {
         val desktop = _uiState.value.pairedDesktop
         if (desktop != null && _uiState.value.connectionState.isBridgeConnected) {
-            launchDesktopCommand("停止协作失败") { bridge.stopRoom(desktop, roomId) }
+            launchDesktopCommand(tr("停止协作失败")) { bridge.stopRoom(desktop, roomId) }
         }
     }
 
@@ -673,7 +674,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         val desktop = state.pairedDesktop
         if (!state.canCreateRooms || desktop == null) {
-            onError("当前电脑端暂不支持新建协作群，请更新 BotArk 电脑端并重新连接")
+            onError(tr("当前电脑端暂不支持新建协作群，请更新 BotArk 电脑端并重新连接"))
             return
         }
         if (state.creatingRoom) return
@@ -692,7 +693,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
                 val roomId = response.roomId
                 if (roomId.isNullOrBlank()) {
                     _uiState.update { it.copy(creatingRoom = false) }
-                    onError("电脑端返回数据无效：缺少协作群 ID")
+                    onError(tr("电脑端返回数据无效：缺少协作群 ID"))
                     return@launch
                 }
                 _uiState.update { current ->
@@ -717,7 +718,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
                 throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(creatingRoom = false) }
-                onError(e.message ?: "创建协作群失败")
+                onError(e.message ?: tr("创建协作群失败"))
             }
         }
     }
@@ -753,7 +754,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         val desktop = state.pairedDesktop
         if (desktop != null && state.connectionState.isBridgeConnected) {
-            launchDesktopCommand("审批提交失败") {
+            launchDesktopCommand(tr("审批提交失败")) {
                 val key = item.accountId to item.approval.id
                 if (!pendingDesktopApprovals.add(key)) return@launchDesktopCommand
                 try {
@@ -976,7 +977,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
             (it.isStandaloneWeb || it.id.startsWith("bot_and_")) && it.id !in incomingIds
         }
         if (localOnly.isEmpty()) return incoming
-        val groups = if (incoming.groups.isNotEmpty()) incoming.groups else listOf(SyncedGroup("grp_standalone", "个人智能体"))
+        val groups = if (incoming.groups.isNotEmpty()) incoming.groups else listOf(SyncedGroup("grp_standalone", tr("个人智能体")))
         val fallbackGroupId = groups.first().id
         val groupIds = groups.mapTo(hashSetOf()) { it.id }
         val accounts = incoming.accounts.toMutableMap()

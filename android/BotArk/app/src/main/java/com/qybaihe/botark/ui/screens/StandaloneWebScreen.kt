@@ -1,5 +1,6 @@
 package com.qybaihe.botark.ui.screens
 
+import com.qybaihe.botark.tr
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
@@ -133,7 +134,7 @@ fun StandaloneWebScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回",
+                    contentDescription = tr("返回"),
                     tint = palette.textPrimary,
                     modifier = Modifier.size(16.dp)
                 )
@@ -160,7 +161,7 @@ fun StandaloneWebScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "独立",
+                            text = tr("独立"),
                             fontSize = 9.5.sp,
                             fontFamily = ArkSansFamily,
                             fontWeight = FontWeight.Medium,
@@ -200,7 +201,7 @@ fun StandaloneWebScreen(
             ) {
                 Icon(
                     imageVector = if (isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
-                    contentDescription = "刷新",
+                    contentDescription = tr("刷新"),
                     tint = palette.textPrimary,
                     modifier = Modifier.size(15.dp)
                 )
@@ -220,7 +221,7 @@ fun StandaloneWebScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreHoriz,
-                        contentDescription = "更多",
+                        contentDescription = tr("更多"),
                         tint = palette.textPrimary,
                         modifier = Modifier.size(15.dp)
                     )
@@ -232,7 +233,7 @@ fun StandaloneWebScreen(
                 ) {
                     if (canGoBack) {
                         DropdownMenuItem(
-                            text = { Text("返回 Bot 列表", fontFamily = ArkSansFamily) },
+                            text = { Text(tr("返回 Bot 列表"), fontFamily = ArkSansFamily) },
                             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null) },
                             onClick = {
                                 menuExpanded = false
@@ -241,7 +242,7 @@ fun StandaloneWebScreen(
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text("在外部浏览器打开", fontFamily = ArkSansFamily) },
+                        text = { Text(tr("在外部浏览器打开"), fontFamily = ArkSansFamily) },
                         leadingIcon = { Icon(Icons.Rounded.OpenInBrowser, null) },
                         onClick = {
                             menuExpanded = false
@@ -253,7 +254,7 @@ fun StandaloneWebScreen(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                "移除此独立 Bot",
+                                tr("移除此独立 Bot"),
                                 fontFamily = ArkSansFamily,
                                 color = palette.rose
                             )
@@ -317,7 +318,7 @@ fun StandaloneWebScreen(
                                 if (request?.isForMainFrame == true) {
                                     isLoading = false
                                     loadError = error?.description?.toString()?.ifBlank { null }
-                                        ?: "网络连接异常，请检查网络或代理设置"
+                                        ?: tr("网络连接异常，请检查网络或代理设置")
                                 }
                             }
 
@@ -389,7 +390,7 @@ fun StandaloneWebScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "页面暂时无法加载",
+                        text = tr("页面暂时无法加载"),
                         fontSize = 15.sp,
                         fontFamily = ArkSansFamily,
                         fontWeight = FontWeight.SemiBold,
@@ -418,7 +419,7 @@ fun StandaloneWebScreen(
                             .padding(horizontal = 20.dp)
                     ) {
                         Text(
-                            text = "重新加载",
+                            text = tr("重新加载"),
                             fontSize = 13.5.sp,
                             fontFamily = ArkSansFamily,
                             fontWeight = FontWeight.SemiBold,
@@ -443,10 +444,10 @@ fun StandaloneWebScreen(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             shape = RoundedCornerShape(22.dp),
-            title = { Text("移除独立 Bot？", fontFamily = ArkSansFamily, fontWeight = FontWeight.Bold) },
+            title = { Text(tr("移除独立 Bot？"), fontFamily = ArkSansFamily, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "仅移除手机端此独立 Bot，不会影响电脑端账号。",
+                    tr("仅移除手机端此独立 Bot，不会影响电脑端账号。"),
                     fontFamily = ArkSansFamily,
                     fontSize = 13.5.sp
                 )
@@ -459,12 +460,12 @@ fun StandaloneWebScreen(
                         onRemoveBot(botId)
                     }
                 ) {
-                    Text("移除", color = palette.rose, fontWeight = FontWeight.SemiBold)
+                    Text(tr("移除"), color = palette.rose, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) {
-                    Text("取消")
+                    Text(tr("取消"))
                 }
             }
         )

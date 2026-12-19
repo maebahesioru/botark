@@ -1,5 +1,6 @@
 package com.qybaihe.botark.ui.screens
 
+import com.qybaihe.botark.tr
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -107,7 +108,7 @@ fun SyncSettingsScreen(
                 .padding(horizontal = 18.dp, vertical = 12.dp)
         ) {
             Text(
-                text = "同步",
+                text = tr("同步"),
                 fontSize = 19.sp,
                 fontFamily = ArkSansFamily,
                 fontWeight = FontWeight.Bold,
@@ -219,7 +220,7 @@ fun SyncSettingsScreen(
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(5.dp))
-                                Text("重连", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                Text(tr("重连"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                             }
 
                             Row(
@@ -234,7 +235,7 @@ fun SyncSettingsScreen(
                             ) {
                                 Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = palette.obsidian, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(5.dp))
-                                Text("重新扫码", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = palette.obsidian)
+                                Text(tr("重新扫码"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = palette.obsidian)
                             }
 
                             Box(
@@ -245,14 +246,14 @@ fun SyncSettingsScreen(
                                     .background(palette.rose.copy(alpha = 0.20f))
                                     .clickable(onClick = onUnpair)
                             ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "解绑", tint = Color(0xFFFF8080), modifier = Modifier.size(15.dp))
+                                Icon(Icons.Rounded.Close, contentDescription = tr("解绑"), tint = Color(0xFFFF8080), modifier = Modifier.size(15.dp))
                             }
                         }
                     }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
-                            Text("未配对电脑端", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text(tr("未配对电脑端"), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
                             Text("LAN · Hotspot · Tailscale", fontSize = 11.sp, fontFamily = ArkMonoFamily, color = Color.White.copy(alpha = 0.6f))
                         }
                         Row(
@@ -265,7 +266,7 @@ fun SyncSettingsScreen(
                                 .padding(horizontal = 14.dp, vertical = 8.dp)
                         ) {
                             Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = palette.obsidian, modifier = Modifier.size(14.dp))
-                            Text("扫码", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = palette.obsidian)
+                            Text(tr("扫码"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = palette.obsidian)
                         }
                     }
                 }
@@ -273,7 +274,7 @@ fun SyncSettingsScreen(
 
             // Section 2: Offline Encrypted Bundle
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                SectionTitle("离线同步包")
+                SectionTitle(tr("离线同步包"))
                 val cardShape = RoundedCornerShape(17.dp)
                 Column(
                     modifier = Modifier
@@ -300,9 +301,9 @@ fun SyncSettingsScreen(
                             Icon(Icons.Rounded.FileDownload, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
                         }
                         Spacer(Modifier.width(10.dp))
-                        Text("导入 .botark-sync 加密包", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                        Text(tr("导入 .botark-sync 加密包"), fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
                         Spacer(Modifier.weight(1f))
-                        Text("离线文件", fontSize = 10.5.sp, fontFamily = ArkMonoFamily, color = palette.textSecondary)
+                        Text(tr("离线文件"), fontSize = 10.5.sp, fontFamily = ArkMonoFamily, color = palette.textSecondary)
                         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textTertiary, modifier = Modifier.size(16.dp))
                     }
                     if (importNotice != null) {
@@ -318,7 +319,7 @@ fun SyncSettingsScreen(
 
             // Section 3: Hermes Direct Keystore
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                SectionTitle("Hermes 脱机直连")
+                SectionTitle(tr("Hermes 脱机直连"))
                 val cardShape = RoundedCornerShape(17.dp)
                 Column(
                     modifier = Modifier
@@ -384,7 +385,7 @@ fun SyncSettingsScreen(
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, tint = palette.onInk, modifier = Modifier.size(14.dp))
                         }
-                        Text("添加独立 Hermes 服务器", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                        Text(tr("添加独立 Hermes 服务器"), fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
                     }
                 }
             }
@@ -401,7 +402,7 @@ fun SyncSettingsScreen(
                     .clickable { showWipeConfirm = true }
                     .padding(vertical = 11.dp)
             ) {
-                Text("清空本机缓存与密钥", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = palette.rose)
+                Text(tr("清空本机缓存与密钥"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = palette.rose)
             }
 
             Text(
@@ -418,12 +419,12 @@ fun SyncSettingsScreen(
     if (pendingBundleBytes != null) {
         AlertDialog(
             onDismissRequest = { pendingBundleBytes = null },
-            title = { Text("输入传输密钥", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            title = { Text(tr("输入传输密钥"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 OutlinedTextField(
                     value = transferKey,
                     onValueChange = { transferKey = it },
-                    placeholder = { Text("粘贴电脑端显示的密钥", fontSize = 13.sp) },
+                    placeholder = { Text(tr("粘贴电脑端显示的密钥"), fontSize = 13.sp) },
                     singleLine = true
                 )
             },
@@ -431,16 +432,16 @@ fun SyncSettingsScreen(
                 TextButton(onClick = {
                     val bytes = pendingBundleBytes!!
                     onImportBundle(bytes, transferKey).onSuccess { count ->
-                        importNotice = "已导入 $count 个智能体"
+                        importNotice = tr("已导入 $count 个智能体")
                         importError = null
                     }.onFailure {
-                        importError = "密钥错误或文件损坏"
+                        importError = tr("密钥错误或文件损坏")
                     }
                     pendingBundleBytes = null
-                }) { Text("解密导入") }
+                }) { Text(tr("解密导入")) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingBundleBytes = null }) { Text("取消") }
+                TextButton(onClick = { pendingBundleBytes = null }) { Text(tr("取消")) }
             }
         )
     }
@@ -448,15 +449,15 @@ fun SyncSettingsScreen(
     if (showWipeConfirm) {
         AlertDialog(
             onDismissRequest = { showWipeConfirm = false },
-            title = { Text("清空本机同步缓存与密钥？", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            title = { Text(tr("清空本机同步缓存与密钥？"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             confirmButton = {
                 TextButton(onClick = {
                     showWipeConfirm = false
                     onWipeAll()
-                }) { Text("清空", color = palette.rose) }
+                }) { Text(tr("清空"), color = palette.rose) }
             },
             dismissButton = {
-                TextButton(onClick = { showWipeConfirm = false }) { Text("取消") }
+                TextButton(onClick = { showWipeConfirm = false }) { Text(tr("取消")) }
             }
         )
     }

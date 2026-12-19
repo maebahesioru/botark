@@ -1,5 +1,6 @@
 package com.qybaihe.botark.service
 
+import com.qybaihe.botark.tr
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -29,10 +30,10 @@ object SyncCrypto {
 
     fun decryptAesGcmCombined(combinedBase64: String, keyBase64Url: String): ByteArray {
         val keyBytes = decodeBase64Url(keyBase64Url)
-        require(keyBytes.size == 32) { "AES-256 密钥长度应为 32 字节（当前 ${keyBytes.size} 字节）" }
+        require(keyBytes.size == 32) { tr("AES-256 密钥长度应为 32 字节（当前 ${keyBytes.size} 字节）") }
 
         val combined = Base64.getDecoder().decode(combinedBase64.trim())
-        require(combined.size >= IV_BYTES + 16) { "密文长度损坏" }
+        require(combined.size >= IV_BYTES + 16) { tr("密文长度损坏") }
 
         val iv = combined.copyOfRange(0, IV_BYTES)
         val cipherAndTag = combined.copyOfRange(IV_BYTES, combined.size)
@@ -48,10 +49,10 @@ object SyncCrypto {
         ivOverride: ByteArray? = null
     ): String {
         val keyBytes = decodeBase64Url(keyBase64Url)
-        require(keyBytes.size == 32) { "AES-256 密钥长度应为 32 字节" }
+        require(keyBytes.size == 32) { tr("AES-256 密钥长度应为 32 字节") }
 
         val iv = ivOverride ?: ByteArray(IV_BYTES).also { SecureRandom().nextBytes(it) }
-        require(iv.size == IV_BYTES) { "GCM IV 必须为 12 字节" }
+        require(iv.size == IV_BYTES) { tr("GCM IV 必须为 12 字节") }
 
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(TAG_BITS, iv))

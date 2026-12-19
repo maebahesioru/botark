@@ -1,5 +1,6 @@
 package com.qybaihe.botark.ui.screens
 
+import com.qybaihe.botark.tr
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -148,7 +149,7 @@ fun BotListScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = "添加独立智能体",
+                        contentDescription = tr("添加独立智能体"),
                         tint = palette.textPrimary,
                         modifier = Modifier.size(16.dp)
                     )
@@ -165,7 +166,7 @@ fun BotListScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.QrCodeScanner,
-                        contentDescription = "扫码配对",
+                        contentDescription = tr("扫码配对"),
                         tint = palette.onInk,
                         modifier = Modifier.size(16.dp)
                     )
@@ -207,7 +208,7 @@ fun BotListScreen(
                                     modifier = Modifier.padding(horizontal = 20.dp)
                                 ) {
                                     Text(
-                                        text = "置顶",
+                                        text = tr("置顶"),
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = palette.textSecondary
@@ -240,7 +241,7 @@ fun BotListScreen(
                         if (unpinned.isNotEmpty()) {
                             item {
                                 Box(Modifier.padding(horizontal = 18.dp)) {
-                                    EditorialBotGroupCard("全部", unpinned, state, onOpenBot)
+                                    EditorialBotGroupCard(tr("全部"), unpinned, state, onOpenBot)
                                 }
                             }
                         }
@@ -260,7 +261,7 @@ fun BotListScreen(
                         if (ungrouped.isNotEmpty()) {
                             item(key = "grp_other") {
                                 Box(Modifier.padding(horizontal = 18.dp)) {
-                                    EditorialBotGroupCard("其他", ungrouped, state, onOpenBot)
+                                    EditorialBotGroupCard(tr("其他"), ungrouped, state, onOpenBot)
                                 }
                             }
                         }
@@ -285,9 +286,9 @@ private fun InlineConnectionChip(
     }
     val label = when (val cs = state.connectionState) {
         is BridgeConnectionState.Connected -> cs.hostName
-        is BridgeConnectionState.Connecting -> "连接中"
-        is BridgeConnectionState.Offline -> if (state.hasStandaloneBots) "独立运行" else "${cs.hostName} 离线"
-        is BridgeConnectionState.Unpaired -> if (state.hasStandaloneBots) "独立运行" else "未配对"
+        is BridgeConnectionState.Connecting -> tr("连接中")
+        is BridgeConnectionState.Offline -> if (state.hasStandaloneBots) tr("独立运行") else tr("${cs.hostName} 离线")
+        is BridgeConnectionState.Unpaired -> if (state.hasStandaloneBots) tr("独立运行") else tr("未配对")
     }
 
     Row(
@@ -409,7 +410,7 @@ private fun SignatureOnboarding(
         }
 
         Text(
-            text = "你的随身 AI 方舟",
+            text = tr("你的随身 AI 方舟"),
             fontSize = 21.sp,
             fontFamily = ArkSansFamily,
             fontWeight = FontWeight.Bold,
@@ -418,7 +419,7 @@ private fun SignatureOnboarding(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "选一个平台直接开用 · 无需电脑",
+            text = tr("选一个平台直接开用 · 无需电脑"),
             fontSize = 12.5.sp,
             color = palette.textSecondary
         )
@@ -449,7 +450,7 @@ private fun SignatureOnboarding(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "扫码同步电脑端（零服务器）",
+                text = tr("扫码同步电脑端（零服务器）"),
                 fontSize = 13.5.sp,
                 fontFamily = ArkSansFamily,
                 fontWeight = FontWeight.SemiBold,
@@ -460,7 +461,7 @@ private fun SignatureOnboarding(
         Spacer(Modifier.height(14.dp))
 
         Text(
-            text = "独立直连 · 隔离会话 · 零服务器",
+            text = tr("独立直连 · 隔离会话 · 零服务器"),
             fontSize = 10.sp,
             fontFamily = ArkMonoFamily,
             color = palette.textTertiary,
@@ -482,7 +483,7 @@ private fun PlatformFilterRow(
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 18.dp)
     ) {
-        FilterChipPill("全部", null, bots.size, selected == null) { onSelect(null) }
+        FilterChipPill(tr("全部"), null, bots.size, selected == null) { onSelect(null) }
         PlatformId.entries.forEach { platform ->
             val count = bots.count { it.platformId == platform }
             if (count > 0) {
@@ -575,7 +576,7 @@ private fun PinnedBentoCard(
                 Spacer(Modifier.weight(1f))
                 if (pendingCount > 0) {
                     Text(
-                        text = "$pendingCount 审批",
+                        text = tr("$pendingCount 审批"),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,
@@ -707,10 +708,10 @@ private fun EditorialBotRow(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = when {
-                        isTyping -> "正在生成..."
+                        isTyping -> tr("正在生成...")
                         bot.isStandaloneWeb -> {
                             val host = runCatching { java.net.URI(bot.standaloneUrl ?: "").host }.getOrNull()
-                            "手机独立直连 · ${host ?: bot.platformId.displayName}"
+                            tr("手机独立直连 · ${host ?: bot.platformId.displayName}")
                         }
                         else -> cleanPreview(lastMsg?.text) ?: bot.platformId.displayName
                     },
@@ -722,7 +723,7 @@ private fun EditorialBotRow(
                 )
                 if (pendingCount > 0) {
                     Text(
-                        text = "$pendingCount 审批",
+                        text = tr("$pendingCount 审批"),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,

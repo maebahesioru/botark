@@ -1,5 +1,6 @@
 package com.qybaihe.botark.ui.screens
 
+import com.qybaihe.botark.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -169,7 +170,7 @@ fun AddBotPickerSheet(
                 .padding(bottom = 28.dp)
         ) {
             Text(
-                text = "添加独立智能体",
+                text = tr("添加独立智能体"),
                 fontSize = 20.sp,
                 fontFamily = ArkSansFamily,
                 fontWeight = FontWeight.Bold,
@@ -178,7 +179,7 @@ fun AddBotPickerSheet(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "手机独立运行，无需电脑端在线。",
+                text = tr("手机独立运行，无需电脑端在线。"),
                 fontSize = 12.5.sp,
                 color = palette.textSecondary
             )
@@ -214,7 +215,7 @@ fun AddBotPickerSheet(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "或扫码同步电脑端全部 Bot",
+                    text = tr("或扫码同步电脑端全部 Bot"),
                     fontSize = 13.5.sp,
                     fontFamily = ArkSansFamily,
                     fontWeight = FontWeight.SemiBold,
@@ -284,14 +285,14 @@ fun AddStandaloneWebBotSheet(
                 value = name,
                 onValueChange = { name = it },
                 singleLine = true,
-                label = { Text("Bot 名称", fontFamily = ArkSansFamily) },
+                label = { Text(tr("Bot 名称"), fontFamily = ArkSansFamily) },
                 shape = RoundedCornerShape(13.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "将在手机端创建独立会话并直接打开官方登录页，完全无需电脑在线。",
+                text = tr("将在手机端创建独立会话并直接打开官方登录页，完全无需电脑在线。"),
                 fontSize = 12.sp,
                 color = palette.textSecondary,
                 textAlign = TextAlign.Center
@@ -322,7 +323,7 @@ fun AddStandaloneWebBotSheet(
                 )
                 Spacer(Modifier.width(7.dp))
                 Text(
-                    text = "创建并立即登录",
+                    text = tr("创建并立即登录"),
                     fontSize = 14.5.sp,
                     fontFamily = ArkSansFamily,
                     fontWeight = FontWeight.SemiBold,
@@ -332,7 +333,7 @@ fun AddStandaloneWebBotSheet(
 
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "已有电脑端账号？扫码同步",
+                text = tr("已有电脑端账号？扫码同步"),
                 fontSize = 12.5.sp,
                 fontFamily = ArkSansFamily,
                 fontWeight = FontWeight.Medium,

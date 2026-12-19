@@ -1,5 +1,6 @@
 package com.qybaihe.botark.ui.screens
 
+import com.qybaihe.botark.tr
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -110,7 +111,7 @@ fun QRScannerSheet(
                 .padding(bottom = 24.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("扫码配对", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                Text(tr("扫码配对"), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
                 Spacer(Modifier.weight(1f))
                 Box(
                     contentAlignment = Alignment.Center,
@@ -120,7 +121,7 @@ fun QRScannerSheet(
                         .background(palette.subtleFill)
                         .clickable(onClick = onDismiss)
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = tr("关闭"), tint = palette.textSecondary, modifier = Modifier.size(16.dp))
                 }
             }
 
@@ -160,7 +161,7 @@ fun QRScannerSheet(
                         .padding(vertical = 26.dp)
                 ) {
                     Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = palette.accent, modifier = Modifier.size(32.dp))
-                    Text("授予相机权限或粘贴配对链接", fontSize = 13.sp, color = palette.textSecondary)
+                    Text(tr("授予相机权限或粘贴配对链接"), fontSize = 13.sp, color = palette.textSecondary)
                 }
             }
 
@@ -175,7 +176,7 @@ fun QRScannerSheet(
                     .border(0.8.dp, palette.hairline, cardShape)
                     .padding(14.dp)
             ) {
-                Text("粘贴配对链接", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                Text(tr("粘贴配对链接"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = manualUri,
@@ -195,7 +196,7 @@ fun QRScannerSheet(
                                 clipboard.getText()?.text?.let { manualUri = it }
                             }
                     ) {
-                        Icon(Icons.Rounded.ContentPaste, contentDescription = "粘贴", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.ContentPaste, contentDescription = tr("粘贴"), tint = palette.textPrimary, modifier = Modifier.size(18.dp))
                     }
                 }
 
@@ -217,7 +218,7 @@ fun QRScannerSheet(
                     }
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (pairingBusy) "配对中..." else "立即配对",
+                        text = if (pairingBusy) tr("配对中...") else tr("立即配对"),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (ready) palette.onInk else palette.textTertiary
@@ -323,13 +324,13 @@ fun AddHermesDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("接入 Hermes", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+        title = { Text(tr("接入 Hermes"), fontSize = 16.sp, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名称", fontSize = 12.sp) }, singleLine = true)
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(tr("名称"), fontSize = 12.sp) }, singleLine = true)
                 OutlinedTextField(value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("Base URL", fontSize = 12.sp) }, singleLine = true)
-                OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, label = { Text("API Key（可选）", fontSize = 12.sp) }, singleLine = true)
-                OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("模型（留空自动探测）", fontSize = 12.sp) }, singleLine = true)
+                OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, label = { Text(tr("API Key（可选）"), fontSize = 12.sp) }, singleLine = true)
+                OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text(tr("模型（留空自动探测）"), fontSize = 12.sp) }, singleLine = true)
                 if (error != null) {
                     Text(error!!, fontSize = 12.sp, color = palette.rose)
                 }
@@ -349,14 +350,14 @@ fun AddHermesDialog(
                             onDismiss()
                         }.onFailure {
                             busy = false
-                            error = it.message ?: "连接失败"
+                            error = it.message ?: tr("连接失败")
                         }
                     }
                 }
-            ) { Text(if (busy) "连接中..." else "添加") }
+            ) { Text(if (busy) tr("连接中...") else tr("添加")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text(tr("取消")) }
         }
     )
 }

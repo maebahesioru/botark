@@ -1,5 +1,6 @@
 package com.qybaihe.botark.ui.screens
 
+import com.qybaihe.botark.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -162,7 +163,7 @@ fun RoomsScreen(
                     .padding(horizontal = 18.dp, vertical = 10.dp)
             ) {
                 Text(
-                    text = "协作群",
+                    text = tr("协作群"),
                     fontSize = 21.sp,
                     fontFamily = ArkSansFamily,
                     fontWeight = FontWeight.Bold,
@@ -187,7 +188,7 @@ fun RoomsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "新建协作群",
+                            contentDescription = tr("新建协作群"),
                             tint = palette.textPrimary,
                             modifier = Modifier.size(17.dp)
                         )
@@ -204,7 +205,7 @@ fun RoomsScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.QrCodeScanner,
-                        contentDescription = "扫码配对",
+                        contentDescription = tr("扫码配对"),
                         tint = palette.onInk,
                         modifier = Modifier.size(16.dp)
                     )
@@ -235,7 +236,7 @@ fun RoomsScreen(
                     }
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = "在手机上接续电脑端协作群",
+                        text = tr("在手机上接续电脑端协作群"),
                         fontSize = 18.sp,
                         fontFamily = ArkSansFamily,
                         fontWeight = FontWeight.Bold,
@@ -243,7 +244,7 @@ fun RoomsScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "在电脑端 BotArk 创建协作群或开启「管理员调度」，扫码配对后即可在这里查看成员、任务进度并接续讨论。",
+                        text = tr("在电脑端 BotArk 创建协作群或开启「管理员调度」，扫码配对后即可在这里查看成员、任务进度并接续讨论。"),
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
                         fontFamily = ArkSansFamily,
@@ -267,7 +268,7 @@ fun RoomsScreen(
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = "新建协作群",
+                                text = tr("新建协作群"),
                                 fontSize = 13.sp,
                                 fontFamily = ArkSansFamily,
                                 fontWeight = FontWeight.SemiBold,
@@ -278,7 +279,7 @@ fun RoomsScreen(
                     if (!state.connectionState.isBridgeConnected && state.pairedDesktop != null) {
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            text = "重新连接电脑端",
+                            text = tr("重新连接电脑端"),
                             fontSize = 13.sp,
                             fontFamily = ArkSansFamily,
                             fontWeight = FontWeight.SemiBold,
@@ -357,7 +358,7 @@ private fun RoomListCard(room: SyncedRoom, onClick: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     RoomModeBadge(room)
                     Text(
-                        text = "${room.members.size} 位成员",
+                        text = tr("${room.members.size} 位成员"),
                         fontSize = 11.sp,
                         fontFamily = ArkSansFamily,
                         color = palette.textTertiary
@@ -370,8 +371,8 @@ private fun RoomListCard(room: SyncedRoom, onClick: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 LivingPulseDot(color = palette.accent, size = 5.5.dp, animated = true)
                 Text(
-                    text = if (room.turn != null) "${room.speaker} 正在回复 · 第 ${room.turn}/${room.turnLimit} 轮"
-                    else "${room.speaker} 正在回复…",
+                    text = if (room.turn != null) tr("${room.speaker} 正在回复 · 第 ${room.turn}/${room.turnLimit} 轮")
+                    else tr("${room.speaker} 正在回复…"),
                     fontSize = 12.sp,
                     fontFamily = ArkSansFamily,
                     fontWeight = FontWeight.Medium,
@@ -418,7 +419,7 @@ fun RoomChatScreen(
     val room = state.snapshot.rooms.firstOrNull { it.id == roomId }
     if (room == null) {
         Box(Modifier.fillMaxSize().background(palette.canvas), contentAlignment = Alignment.Center) {
-            Text("协作群已移除", fontSize = 14.sp, color = palette.textSecondary)
+            Text(tr("协作群已移除"), fontSize = 14.sp, color = palette.textSecondary)
         }
         return
     }
@@ -459,7 +460,7 @@ fun RoomChatScreen(
                     .border(0.8.dp, palette.hairline, CircleShape)
                     .clickable { onBack() }
             ) {
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "返回", tint = palette.textPrimary)
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = tr("返回"), tint = palette.textPrimary)
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -472,10 +473,10 @@ fun RoomChatScreen(
                     overflow = TextOverflow.Ellipsis
                 )
                 val subtitle = when {
-                    room.running && room.turn != null -> "第 ${room.turn}/${room.turnLimit} 轮 · ${room.members.size} 位成员"
+                    room.running && room.turn != null -> tr("第 ${room.turn}/${room.turnLimit} 轮 · ${room.members.size} 位成员")
                     state.connectionState is BridgeConnectionState.Connected ->
-                        "${(state.connectionState as BridgeConnectionState.Connected).hostName} · ${room.members.size} 位成员"
-                    else -> "离线 · ${room.members.size} 位成员"
+                        tr("${(state.connectionState as BridgeConnectionState.Connected).hostName} · ${room.members.size} 位成员")
+                    else -> tr("离线 · ${room.members.size} 位成员")
                 }
                 Text(text = subtitle, fontSize = 10.5.sp, fontFamily = ArkSansFamily, color = palette.textSecondary)
             }
@@ -488,7 +489,7 @@ fun RoomChatScreen(
                         .background(palette.rose)
                         .clickable { onStop(room.id) }
                 ) {
-                    Icon(Icons.Rounded.Stop, contentDescription = "停止协作", tint = Color.White, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Rounded.Stop, contentDescription = tr("停止协作"), tint = Color.White, modifier = Modifier.size(14.dp))
                 }
             }
             Box(
@@ -500,7 +501,7 @@ fun RoomChatScreen(
                     .border(0.8.dp, palette.hairline, CircleShape)
                     .clickable { showInspector = true }
             ) {
-                Icon(Icons.Rounded.People, contentDescription = "成员与任务", tint = palette.textPrimary, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.People, contentDescription = tr("成员与任务"), tint = palette.textPrimary, modifier = Modifier.size(16.dp))
             }
         }
 
@@ -601,8 +602,8 @@ fun RoomChatScreen(
                         Spacer(Modifier.height(8.dp))
                         Text(room.title, fontSize = 15.sp, fontFamily = ArkSansFamily, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                         Text(
-                            text = if (room.mode == "manual") "当前为手动模式，请在下方 @ 指定成员来分派任务。"
-                            else "发送任务目标，开始多智能体协作。",
+                            text = if (room.mode == "manual") tr("当前为手动模式，请在下方 @ 指定成员来分派任务。")
+                            else tr("发送任务目标，开始多智能体协作。"),
                             fontSize = 12.sp,
                             fontFamily = ArkSansFamily,
                             color = palette.textSecondary
@@ -623,7 +624,7 @@ fun RoomChatScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = palette.accent)
                         Text(
-                            text = if (!room.speaker.isNullOrEmpty()) "${room.speaker} 正在思考…" else "正在协调…",
+                            text = if (!room.speaker.isNullOrEmpty()) tr("${room.speaker} 正在思考…") else tr("正在协调…"),
                             fontSize = 12.sp,
                             fontFamily = ArkSansFamily,
                             color = palette.textSecondary
@@ -656,7 +657,7 @@ fun RoomChatScreen(
                         RoomMemberAvatar(member = member, size = 18.dp)
                         Text(member.name, fontSize = 12.sp, fontFamily = ArkSansFamily, color = palette.textPrimary)
                         if (member.isCoordinator) {
-                            Text("管理员", fontSize = 9.5.sp, fontFamily = ArkSansFamily, fontWeight = FontWeight.SemiBold, color = palette.prismViolet)
+                            Text(tr("管理员"), fontSize = 9.5.sp, fontFamily = ArkSansFamily, fontWeight = FontWeight.SemiBold, color = palette.prismViolet)
                         }
                     }
                 }
@@ -687,7 +688,7 @@ fun RoomChatScreen(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AlternateEmail,
-                    contentDescription = "提及成员",
+                    contentDescription = tr("提及成员"),
                     tint = if (canSend) palette.textPrimary else palette.textTertiary,
                     modifier = Modifier.size(16.dp)
                 )
@@ -707,7 +708,7 @@ fun RoomChatScreen(
                     Box(modifier = Modifier.padding(vertical = 8.dp)) {
                         if (draft.isEmpty()) {
                             Text(
-                                text = if (canSend) "发送消息，@ 指定智能体…" else "离线 · 只读",
+                                text = if (canSend) tr("发送消息，@ 指定智能体…") else tr("离线 · 只读"),
                                 fontSize = 14.sp,
                                 fontFamily = ArkSansFamily,
                                 color = palette.textTertiary
@@ -735,7 +736,7 @@ fun RoomChatScreen(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowUpward,
-                    contentDescription = "发送",
+                    contentDescription = tr("发送"),
                     tint = if (ready) palette.onInk else palette.textSecondary,
                     modifier = Modifier.size(16.dp)
                 )
@@ -756,7 +757,7 @@ fun RoomChatScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(room.title, fontSize = 16.sp, fontFamily = ArkSansFamily, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                Text("成员（点击 @ 提及）", fontSize = 12.sp, fontFamily = ArkSansFamily, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                Text(tr("成员（点击 @ 提及）"), fontSize = 12.sp, fontFamily = ArkSansFamily, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                 room.members.forEach { member ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -783,13 +784,13 @@ fun RoomChatScreen(
                             )
                         }
                         if (member.isCoordinator) {
-                            Text("管理员", fontSize = 10.sp, fontFamily = ArkSansFamily, color = palette.prismViolet)
+                            Text(tr("管理员"), fontSize = 10.sp, fontFamily = ArkSansFamily, color = palette.prismViolet)
                         }
                     }
                 }
                 if (room.tasks.isNotEmpty()) {
                     HorizontalDivider(color = palette.hairline)
-                    Text("任务进度", fontSize = 12.sp, fontFamily = ArkSansFamily, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                    Text(tr("任务进度"), fontSize = 12.sp, fontFamily = ArkSansFamily, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                     room.tasks.forEach { task -> RoomTaskRow(task = task) }
                 }
             }
@@ -800,7 +801,7 @@ fun RoomChatScreen(
 @Composable
 private fun RoomModeBadge(room: SyncedRoom) {
     val palette = ArkColors.current
-    val label = if (room.coordinatorId != null) "管理员调度" else if (room.mode == "manual") "手动 @" else "自动接力"
+    val label = if (room.coordinatorId != null) tr("管理员调度") else if (room.mode == "manual") tr("手动 @") else tr("自动接力")
     val color = if (room.coordinatorId != null) palette.prismViolet else palette.textSecondary
     Text(
         text = label,
@@ -895,7 +896,7 @@ private fun RoomMemberChip(member: SyncedRoomMember, onClick: (() -> Unit)?) {
         Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(stateColor))
         Text(member.name, fontSize = 11.5.sp, fontFamily = ArkSansFamily, color = palette.textPrimary, maxLines = 1)
         if (member.isCoordinator) {
-            Icon(Icons.Rounded.EmojiEvents, contentDescription = "管理员", tint = palette.amber, modifier = Modifier.size(11.dp))
+            Icon(Icons.Rounded.EmojiEvents, contentDescription = tr("管理员"), tint = palette.amber, modifier = Modifier.size(11.dp))
         }
     }
 }
@@ -928,7 +929,7 @@ private fun RoomTaskProgressBar(counts: SyncedRoomTaskCounts) {
             }
         }
         Text(
-            text = "${counts.open} 进行中 · ${counts.done} 已完成",
+            text = tr("${counts.open} 进行中 · ${counts.done} 已完成"),
             fontSize = 9.5.sp,
             fontFamily = ArkMonoFamily,
             color = palette.textTertiary
@@ -1021,7 +1022,7 @@ private fun RoomMessageRow(message: SyncedRoomMessage, members: List<SyncedRoomM
                     authorMember?.platform?.let { PlatformBadgePill(platform = it) }
                     if (message.final == true) {
                         Text(
-                            text = "最终结论",
+                            text = tr("最终结论"),
                             fontSize = 9.5.sp,
                             fontFamily = ArkSansFamily,
                             fontWeight = FontWeight.SemiBold,
@@ -1082,18 +1083,18 @@ private fun RoomMessageRow(message: SyncedRoomMessage, members: List<SyncedRoomM
             if (!message.error.isNullOrEmpty()) {
                 Text(message.error!!, fontSize = 11.sp, fontFamily = ArkSansFamily, color = palette.rose)
             } else if (message.isUser && message.delivery == "sending") {
-                Text("发送中", fontSize = 10.sp, fontFamily = ArkMonoFamily, color = palette.textTertiary)
+                Text(tr("发送中"), fontSize = 10.sp, fontFamily = ArkMonoFamily, color = palette.textTertiary)
             }
         }
     }
 }
 
 private fun roomMemberStateLabel(state: String): String = when (state) {
-    "working" -> "执行中"
-    "waiting" -> "排队中"
-    "done" -> "已完成"
-    "failed" -> "失败"
-    else -> "待命"
+    "working" -> tr("执行中")
+    "waiting" -> tr("排队中")
+    "done" -> tr("已完成")
+    "failed" -> tr("失败")
+    else -> tr("待命")
 }
 
 private fun formatShortTime(ms: Double): String {
@@ -1140,9 +1141,9 @@ fun CreateRoomSheet(
 
     val selectedNames = selectedIds.mapNotNull { id -> eligibleBots.firstOrNull { it.id == id }?.name }
     val titlePlaceholder = if (selectedNames.size >= 2) {
-        "群聊名称（默认：${selectedNames.joinToString(" · ")}）"
+        tr("群聊名称（默认：${selectedNames.joinToString(" · ")}）")
     } else {
-        "群聊名称（选填）"
+        tr("群聊名称（选填）")
     }
     val canSubmit = !creating && selectedIds.size >= CreateRoomRequest.MIN_MEMBERS
 
@@ -1162,7 +1163,7 @@ fun CreateRoomSheet(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "新建协作群",
+                    text = tr("新建协作群"),
                     fontSize = 20.sp,
                     fontFamily = ArkSansFamily,
                     fontWeight = FontWeight.Bold,
@@ -1170,7 +1171,7 @@ fun CreateRoomSheet(
                     color = palette.textPrimary
                 )
                 Text(
-                    text = "在已配对的电脑端创建协作群，立即接续多智能体讨论。",
+                    text = tr("在已配对的电脑端创建协作群，立即接续多智能体讨论。"),
                     fontSize = 12.5.sp,
                     fontFamily = ArkSansFamily,
                     color = palette.textSecondary
@@ -1193,7 +1194,7 @@ fun CreateRoomSheet(
                 enabled = !creating,
                 minLines = 2,
                 maxLines = 4,
-                placeholder = { Text("任务目标或首条消息（选填，填写后立即开始协作）", fontFamily = ArkSansFamily) },
+                placeholder = { Text(tr("任务目标或首条消息（选填，填写后立即开始协作）"), fontFamily = ArkSansFamily) },
                 shape = RoundedCornerShape(13.dp),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1204,7 +1205,7 @@ fun CreateRoomSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "选择 ${CreateRoomRequest.MIN_MEMBERS}–${CreateRoomRequest.MAX_MEMBERS} 位成员",
+                        text = tr("选择 ${CreateRoomRequest.MIN_MEMBERS}–${CreateRoomRequest.MAX_MEMBERS} 位成员"),
                         fontSize = 12.sp,
                         fontFamily = ArkSansFamily,
                         fontWeight = FontWeight.Medium,
@@ -1221,7 +1222,7 @@ fun CreateRoomSheet(
 
                 if (eligibleBots.isEmpty()) {
                     Text(
-                        text = "暂无可用成员，请先在电脑端 BotArk 连接至少两个智能体（Orca Bot 暂仅支持单聊）。",
+                        text = tr("暂无可用成员，请先在电脑端 BotArk 连接至少两个智能体（Orca Bot 暂仅支持单聊）。"),
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,
                         fontFamily = ArkSansFamily,
@@ -1333,8 +1334,8 @@ fun CreateRoomSheet(
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf(
-                        CreateRoomRequest.MODE_AUTO to "自动接力",
-                        CreateRoomRequest.MODE_MANUAL to "手动 @"
+                        CreateRoomRequest.MODE_AUTO to tr("自动接力"),
+                        CreateRoomRequest.MODE_MANUAL to tr("手动 @")
                     ).forEach { (value, label) ->
                         val selected = mode == value
                         Box(
@@ -1359,7 +1360,7 @@ fun CreateRoomSheet(
 
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "轮数上限：$turnLimit 轮",
+                        text = tr("轮数上限：$turnLimit 轮"),
                         fontSize = 13.sp,
                         fontFamily = ArkSansFamily,
                         fontWeight = FontWeight.Medium,
@@ -1391,7 +1392,7 @@ fun CreateRoomSheet(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "增加轮数",
+                            contentDescription = tr("增加轮数"),
                             tint = palette.textPrimary,
                             modifier = Modifier.size(15.dp)
                         )
@@ -1454,7 +1455,7 @@ fun CreateRoomSheet(
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (creating) "创建中…" else "创建协作群",
+                    text = if (creating) tr("创建中…") else tr("创建协作群"),
                     fontSize = 14.5.sp,
                     fontFamily = ArkSansFamily,
                     fontWeight = FontWeight.SemiBold,
@@ -1466,9 +1467,9 @@ fun CreateRoomSheet(
 }
 
 private fun connectionStatusLabel(status: ConnectionStatus): String = when (status) {
-    ConnectionStatus.ONLINE -> "在线"
-    ConnectionStatus.BUSY -> "运行中"
-    ConnectionStatus.ATTENTION -> "待审批"
-    ConnectionStatus.OFFLINE -> "离线"
-    ConnectionStatus.ERROR -> "异常"
+    ConnectionStatus.ONLINE -> tr("在线")
+    ConnectionStatus.BUSY -> tr("运行中")
+    ConnectionStatus.ATTENTION -> tr("待审批")
+    ConnectionStatus.OFFLINE -> tr("离线")
+    ConnectionStatus.ERROR -> tr("异常")
 }

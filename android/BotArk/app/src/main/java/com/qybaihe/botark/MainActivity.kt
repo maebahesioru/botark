@@ -72,10 +72,10 @@ import com.qybaihe.botark.ui.theme.BotArkTheme
 import com.qybaihe.botark.viewmodel.BotArkViewModel
 
 enum class MainTab(val label: String, val icon: ImageVector) {
-    CHATS("对话", Icons.Rounded.ChatBubble),
-    ROOMS("协作群", Icons.Rounded.Groups),
-    APPROVALS("审批", Icons.Rounded.VerifiedUser),
-    SYNC("同步", Icons.Rounded.Sensors)
+    CHATS(tr("对话"), Icons.Rounded.ChatBubble),
+    ROOMS(tr("协作群"), Icons.Rounded.Groups),
+    APPROVALS(tr("审批"), Icons.Rounded.VerifiedUser),
+    SYNC(tr("同步"), Icons.Rounded.Sensors)
 }
 
 class MainActivity : ComponentActivity() {

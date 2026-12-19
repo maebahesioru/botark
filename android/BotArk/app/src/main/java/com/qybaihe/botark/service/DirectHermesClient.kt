@@ -1,5 +1,6 @@
 package com.qybaihe.botark.service
 
+import com.qybaihe.botark.tr
 import com.qybaihe.botark.model.DirectHermesCredential
 import com.qybaihe.botark.model.SyncedApproval
 import com.qybaihe.botark.model.SyncedToolCall
@@ -109,7 +110,7 @@ class DirectHermesClient {
 
         client.newCall(modelsReq).execute().use { resp ->
             if (!resp.isSuccessful) {
-                throw Exception(if (resp.code == 401) "API Key 无效" else "Hermes 连接失败（HTTP ${resp.code}）")
+                throw Exception(if (resp.code == 401) tr("API Key 无效") else tr("Hermes 连接失败（HTTP ${resp.code}）"))
             }
             val raw = resp.body?.string().orEmpty()
             val model = runCatching {
@@ -257,7 +258,7 @@ class DirectHermesClient {
                                 SyncedApproval(
                                     id = reqId,
                                     status = "pending",
-                                    title = if (cmd.isNotEmpty()) "允许执行：$cmd" else desc.ifEmpty { "Hermes 审批" },
+                                    title = if (cmd.isNotEmpty()) tr("允许执行：$cmd") else desc.ifEmpty { tr("Hermes 审批") },
                                     detail = desc.ifEmpty { cmd },
                                     approvalType = "hermes_command"
                                 )
@@ -270,7 +271,7 @@ class DirectHermesClient {
                         }
                     }
                     "error" -> {
-                        throw Exception(obj["message"]?.jsonPrimitive?.contentOrNull ?: "Hermes 运行出错")
+                        throw Exception(obj["message"]?.jsonPrimitive?.contentOrNull ?: tr("Hermes 运行出错"))
                     }
                 }
             }
