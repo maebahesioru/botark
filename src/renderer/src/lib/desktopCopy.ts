@@ -18,25 +18,19 @@ function englishDictionary(locale: Locale, en: string): string | undefined {
 }
 
 /** Localize legacy BotArk-owned text. Never translate user chat or provider pages. */
-export function desktopCopy(zh: string, en: string, values?: unknown[]): string {
+export function desktopCopy(zh: string, en: string, values?: readonly unknown[]): string {
   const locale = usePrefsStore.getState().locale
   const text = locale === 'zh' ? zh : (englishDictionary(locale, en) ?? en)
   return fillSlots(text, values)
 }
 
 /**
- * Pair of Chinese and English copy. Japanese and Spanish use their dictionaries
- * when the English string is a known key, and otherwise keep the Chinese copy.
- * Korean uses the Korean dictionary and falls back to English.
+ * Pair of Chinese and English copy. Japanese, Spanish, and Korean use their
+ * dictionaries when the English string is a known key and otherwise fall back
+ * to English.
  */
 export function desktopPair(zh: string, en: string, values?: readonly unknown[]): string {
-  const locale = usePrefsStore.getState().locale
-  const text = locale === 'en'
-    ? en
-    : locale === 'ko'
-      ? (KO[en] ?? en)
-      : (englishDictionary(locale, en) ?? zh)
-  return fillSlots(text, values)
+  return desktopCopy(zh, en, values)
 }
 
 
