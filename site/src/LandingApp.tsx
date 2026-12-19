@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { JA } from './ja'
 import {
   Apple,
   Check,
@@ -87,9 +88,9 @@ const HOP_AGENTS: Array<{
 
 export function LandingApp() {
   const [lang, setLang] = useState<Lang>(() => {
-    if (typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('en')) {
-      return 'en'
-    }
+    const nav = typeof navigator !== 'undefined' ? navigator.language?.toLowerCase() ?? '' : ''
+    if (nav.startsWith('ja')) return 'ja'
+    if (nav.startsWith('en')) return 'en'
     return 'zh'
   })
 
@@ -151,9 +152,9 @@ export function LandingApp() {
     const qp = activeBot.quickPrompts[idx]
     if (!qp) return
     if (streamIntervalRef.current) window.clearInterval(streamIntervalRef.current)
-    const fullText = qp.reply[lang]
-    const promptText = qp.label[lang].replace(/^[^\s]+\s*/, '')
-    const toolText = qp.replyTool[lang]
+    const fullText = T(qp.reply)
+    const promptText = T(qp.label).replace(/^[^\s]+\s*/, '')
+    const toolText = T(qp.replyTool)
     let cursor = 0
     setStreamedTurn({
       botId: activeBot.id,
@@ -252,7 +253,16 @@ export function LandingApp() {
     []
   )
 
-  const L = (zh: string, en: string) => (lang === 'zh' ? zh : en)
+  const L = (zh: string, en: string) => {
+    if (lang === 'zh') return zh
+    if (lang === 'ja') return JA[en] ?? en
+    return en
+  }
+  const T = (o: { zh: string; en: string }) => {
+    if (lang === 'zh') return o.zh
+    if (lang === 'ja') return JA[o.en] ?? o.en
+    return o.en
+  }
 
   return (
     <div className="ark-backdrop relative min-h-screen text-slate-100 selection:bg-blue-500/30 selection:text-white">
@@ -292,11 +302,11 @@ export function LandingApp() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setLang((prev) => (prev === 'zh' ? 'en' : 'zh'))}
+              onClick={() => setLang((prev) => (prev === 'zh' ? 'en' : prev === 'en' ? 'ja' : 'zh'))}
               className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 text-[12px] font-medium text-slate-200 transition hover:border-white/20 hover:bg-white/10"
             >
               <Globe className="size-3.5 text-blue-400" />
-              <span>{lang === 'zh' ? 'EN' : '中文'}</span>
+              <span>{lang === 'zh' ? 'EN' : lang === 'en' ? '日本語' : '中文'}</span>
             </button>
 
             <a
@@ -364,8 +374,8 @@ export function LandingApp() {
 
           <p className="mx-auto mt-5 max-w-2xl text-[16px] leading-relaxed text-slate-300/90 sm:text-[18px]">
             {L(
-              '告别十几个串号的无痕浏览器窗口。在一个轻快克制的 macOS / Windows 原生工作台里，同时驾驭 Grok Bot、Meta Muse、ChatGPT Dot、Hark 与开源 Hermes —— 多号隔离、单号多 Bot 自动展开、右侧操作台随叫随到。',
-              'Ditch the dozen incognito browser profiles. Run Grok Bot, Meta Muse, ChatGPT Dot, Hark, and open-source Hermes side by side on macOS & Windows with sandboxed multi-account isolation and a tailored right-side workbench.'
+              '告别十几个串号的无痕浏览器窗口。在一个轻快克制的 macOS / Windows / Linux 原生工作台里，同时驾驭 Grok Bot、Meta Muse、ChatGPT Dot、Hark 与开源 Hermes —— 多号隔离、单号多 Bot 自动展开、右侧操作台随叫随到。',
+              'Ditch the dozen incognito browser profiles. Run Grok Bot, Meta Muse, ChatGPT Dot, Hark, and open-source Hermes side by side on macOS, Windows & Linux with sandboxed multi-account isolation and a tailored right-side workbench.'
             )}
           </p>
 
@@ -406,6 +416,13 @@ export function LandingApp() {
                 <span>{L('Windows 版 (.exe)', 'Windows (.exe)')}</span>
               </a>
             )}
+            <a
+              href={RELEASE_URLS.linuxAppImage}
+              className="inline-flex h-12 items-center gap-2 rounded-2xl border border-white/14 bg-white/[0.05] px-5 text-[14px] font-semibold text-slate-200 transition hover:border-white/25 hover:bg-white/10"
+            >
+              <Terminal className="size-4 text-emerald-400" />
+              <span>{L('Linux 版 (.AppImage / .deb)', 'Linux (.AppImage / .deb)')}</span>
+            </a>
           </div>
 
           <p className="mt-3 text-[12px] text-slate-400">
@@ -538,7 +555,7 @@ export function LandingApp() {
                           />
                           <span className="text-[14px] font-bold text-white">{ag.name}</span>
                         </div>
-                        <span className="text-[11.5px] text-slate-200/90">{ag.chip[lang]}</span>
+                        <span className="text-[11.5px] text-slate-200/90">{T(ag.chip)}</span>
                       </div>
                     </div>
                   ))}
@@ -737,7 +754,7 @@ export function LandingApp() {
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center justify-between gap-1">
                                   <span className="truncate text-[13px] font-semibold">
-                                    {bot.name[lang]}
+                                    {T(bot.name)}
                                   </span>
                                 </div>
                                 <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
@@ -748,7 +765,7 @@ export function LandingApp() {
 
                               {bot.badge && (
                                 <span className="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
-                                  {bot.badge[lang]}
+                                  {T(bot.badge)}
                                 </span>
                               )}
                             </button>
@@ -787,7 +804,7 @@ export function LandingApp() {
                           <div>
                             <div className="flex items-center gap-2">
                               <span className="text-[14px] font-bold text-white">
-                                {activeBot.name[lang]}
+                                {T(activeBot.name)}
                               </span>
                               <span className="rounded-md bg-white/8 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-300">
                                 {activeBot.platformLabel}
@@ -806,7 +823,7 @@ export function LandingApp() {
                           m.role === 'user' ? (
                             <div key={idx} className="flex justify-end">
                               <div className="max-w-[82%] rounded-2xl rounded-br-sm bg-blue-600 px-4 py-2.5 text-left text-[13.5px] leading-relaxed text-white shadow-sm">
-                                {m.text[lang]}
+                                {T(m.text)}
                               </div>
                             </div>
                           ) : (
@@ -823,11 +840,11 @@ export function LandingApp() {
                                 {m.tool && (
                                   <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] text-emerald-300">
                                     <Check className="size-3" />
-                                    <span>{m.tool[lang]}</span>
+                                    <span>{T(m.tool)}</span>
                                   </div>
                                 )}
                                 <div className=" whitespace-pre-line rounded-2xl rounded-tl-sm border border-white/8 bg-white/[0.045] px-4 py-2.5 text-[13.5px] leading-relaxed text-slate-100">
-                                  {m.text[lang]}
+                                  {T(m.text)}
                                 </div>
                               </div>
                             </div>
@@ -885,16 +902,17 @@ export function LandingApp() {
                             onClick={() => handleRunQuickPrompt(idx)}
                             className="cursor-pointer rounded-full border border-blue-400/30 bg-blue-500/12 px-3 py-1 text-[12px] font-medium text-blue-200 transition hover:border-blue-300/60 hover:bg-blue-500/22"
                           >
-                            {qp.label[lang]}
+                            {T(qp.label)}
                           </button>
                         ))}
                       </div>
                       <div className="flex h-10 items-center justify-between rounded-xl border border-white/10 bg-[#080c15] px-3.5 text-[12.5px] text-slate-400">
                         <span>
-                          {L(
-                            `给 ${activeBot.name.zh} 发消息，或拖拽文件附件…`,
-                            `Message ${activeBot.name.en} or drop attachments…`
-                          )}
+                          {lang === 'zh'
+                            ? `给 ${activeBot.name.zh} 发消息，或拖拽文件附件…`
+                            : lang === 'ja'
+                              ? `${T(activeBot.name)} へメッセージ、またはファイルを添付…`
+                              : `Message ${activeBot.name.en} or drop attachments…`}
                         </span>
                         <span className="rounded-md bg-white/8 px-2 py-0.5 font-mono text-[11px] text-slate-300">
                           ↵
@@ -929,10 +947,10 @@ export function LandingApp() {
                         >
                           <div className="mb-2 flex items-center justify-between gap-2">
                             <span className="text-[12px] font-semibold text-slate-200">
-                              {card.title[lang]}
+                              {T(card.title)}
                             </span>
                             <span className="shrink-0 whitespace-nowrap rounded-full bg-white/8 px-2 py-0.5 text-[10px] font-medium text-slate-300">
-                              {card.tag[lang]}
+                              {T(card.tag)}
                             </span>
                           </div>
                           <ul className="space-y-1.5 text-[11.5px] text-slate-300/90">
@@ -941,7 +959,7 @@ export function LandingApp() {
                                 key={iIdx}
                                 className="rounded-lg bg-black/25 px-2.5 py-1.5 leading-snug"
                               >
-                                {item[lang]}
+                                {T(item)}
                               </li>
                             ))}
                           </ul>
@@ -1304,7 +1322,7 @@ export function LandingApp() {
                   />
                   <div className="text-center">
                     <p className="text-[12.5px] font-bold text-white">{item.name}</p>
-                    <p className="text-[11px] text-slate-400">{item.role[lang]}</p>
+                    <p className="text-[11px] text-slate-400">{T(item.role)}</p>
                   </div>
                 </button>
               ))}
@@ -1433,12 +1451,12 @@ export function LandingApp() {
               </h2>
               <p className="mt-2 max-w-xl text-[15px] text-slate-300">
                 {L(
-                  '立即下载 BotArk v0.9.0（支持 macOS / Windows 桌面端 + 原生 iOS & Android 零服务器扫码同步）。',
-                  'Download BotArk v0.9.0 for macOS, Windows & Android APK + native SwiftUI iOS — zero-server QR sync, MIT-licensed.'
+                  '立即下载 BotArk v0.9.0（支持 macOS / Windows / Linux 桌面端 + 原生 iOS & Android 零服务器扫码同步）。',
+                  'Download BotArk v0.9.0 for macOS, Windows, Linux & Android APK + native SwiftUI iOS — zero-server QR sync, MIT-licensed.'
                 )}
               </p>
 
-              <div className="mt-8 grid w-full max-w-4xl gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="mt-8 grid w-full max-w-5xl gap-3 sm:grid-cols-2 lg:grid-cols-6">
                 <a
                   href={RELEASE_URLS.macArm}
                   className="flex flex-col items-center gap-1 rounded-2xl border border-blue-400/40 bg-blue-500/18 p-4 text-white transition hover:-translate-y-0.5 hover:bg-blue-500/28"
@@ -1475,6 +1493,19 @@ export function LandingApp() {
                   </div>
                   <span className="font-mono text-[10.5px] text-slate-400">
                     BotArk-Setup-0.9.0.exe
+                  </span>
+                </a>
+
+                <a
+                  href={RELEASE_URLS.linuxAppImage}
+                  className="flex flex-col items-center gap-1 rounded-2xl border border-white/12 bg-white/[0.05] p-4 text-white transition hover:-translate-y-0.5 hover:bg-white/10"
+                >
+                  <div className="flex items-center gap-1.5 text-[13.5px] font-bold">
+                    <Terminal className="size-4 text-emerald-300" />
+                    <span>Linux</span>
+                  </div>
+                  <span className="font-mono text-[10.5px] text-slate-400">
+                    BotArk-*-linux-x64.AppImage / .deb
                   </span>
                 </a>
 

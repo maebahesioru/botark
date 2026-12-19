@@ -6,7 +6,7 @@ import harkIcon from '@/assets/platforms/hark.svg'
 import hermesIcon from '@/assets/platforms/hermes.png'
 import antigravityIcon from '@/assets/platforms/antigravity.png'
 
-export type Lang = 'zh' | 'en'
+export type Lang = 'zh' | 'en' | 'ja'
 export type PlatformKey = 'grok' | 'muse' | 'dot' | 'hark' | 'hermes' | 'antigravity'
 
 export const RELEASE_URLS = {
@@ -15,6 +15,7 @@ export const RELEASE_URLS = {
   macIntel: 'https://github.com/qybaihe/botark/releases/latest',
   winX64: 'https://github.com/qybaihe/botark/releases/latest',
   androidApk: 'https://github.com/qybaihe/botark/releases/latest',
+  linuxAppImage: 'https://github.com/qybaihe/botark/releases/latest',
   iosRepo: 'https://github.com/qybaihe/botark/tree/main/ios/BotArk',
   repo: 'https://github.com/qybaihe/botark',
   discussions: 'https://github.com/qybaihe/botark/discussions'
