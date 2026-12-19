@@ -1,6 +1,7 @@
 import { createId } from '@shared/id'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
+import type { Locale } from './prefsStore'
 
 export interface PromptTemplate {
   id: string
@@ -62,6 +63,7 @@ export function filterPromptTemplates(templates: readonly PromptTemplate[], quer
   ).map(({ template }) => template)
 }
 
+
 export function expandPromptTemplate(content: string, ctx: { date?: string; botName?: string; clipboard?: string } = {}) {
   const values = { date: ctx.date ?? '', bot: ctx.botName ?? '', clipboard: ctx.clipboard ?? '' }
   let text = ''
@@ -85,6 +87,60 @@ const starters: Draft[] = [
   { trigger: 'plan', title: '实施计划', category: '规划', content: '今天是 {{date}}。请把以下目标拆成实施步骤，为每步列出依赖、交付物和验收条件。\n\n{{cursor}}' },
   { trigger: 'polish', title: '润色改写', category: '写作', content: '请润色以下文字，保留原意和事实，使表达简洁自然。直接给出改写稿。\n\n{{cursor}}' }
 ]
+
+/** Simplified-Chinese starter defaults as seeded by `defaults()`. */
+const STARTER_DEFAULTS_ZH: Record<string, { title: string; category: string; content: string }> = Object.fromEntries(
+  starters.map((s) => [s.trigger, { title: s.title, category: s.category, content: s.content }])
+)
+
+/** Japanese starter templates for the built-in prompt library (same triggers). */
+export const STARTER_TEMPLATES_JA: Record<string, { title: string; category: string; content: string }> = {
+  review: {
+    title: 'コードレビュー',
+    category: '開発',
+    content: '以下のコードをレビューし、深刻度順に問題点・発生条件・修正案を挙げ、不足しているテストも指摘してください。\n\n{{cursor}}'
+  },
+  summarize: {
+    title: '構造化要約',
+    category: '読解',
+    content: '以下の資料を要約し、中心的な結論・根拠・未確認の論点に分けて記載してください。\n\n{{cursor}}'
+  },
+  translate: {
+    title: '中国語・英語の相互翻訳',
+    category: '作文',
+    content: '次の文を中国語または英語のもう一方の言語に翻訳し、専門用語・語調・段落構成を保ってください。\n\n{{cursor}}'
+  },
+  explain: {
+    title: '原理解説',
+    category: '学習',
+    content: '具体例を1つ挙げて次の概念を説明し、その仕組みと適用範囲（限界）も説明してください。\n\n{{cursor}}'
+  },
+  plan: {
+    title: '実施計画',
+    category: '計画',
+    content: '今日は {{date}} です。次の目標を実行手順に分解し、各手順の依存関係・成果物・受け入れ条件を示してください。\n\n{{cursor}}'
+  },
+  polish: {
+    title: '文章の推敲',
+    category: '作文',
+    content: '次の文章を、元の意味と事実を保ったまま簡潔で自然な表現に推敲してください。書き換え後の文章だけを出力してください。\n\n{{cursor}}'
+  }
+}
+
+/** Localize untouched built-in starter templates for the given UI locale (currently ja only). */
+export function localizePromptTemplate(template: PromptTemplate, locale: Locale): PromptTemplate {
+  if (locale !== 'ja') return template
+  const zh = STARTER_DEFAULTS_ZH[template.trigger]
+  const ja = STARTER_TEMPLATES_JA[template.trigger]
+  if (!zh || !ja) return template
+  const title = template.title === zh.title ? ja.title : template.title
+  const category = template.category === zh.category ? ja.category : template.category
+  const content = template.content === zh.content ? ja.content : template.content
+  return title === template.title && category === template.category && content === template.content
+    ? template
+    : { ...template, title, category, content }
+}
+
 
 function defaults(): PromptTemplate[] {
   const now = Date.now()

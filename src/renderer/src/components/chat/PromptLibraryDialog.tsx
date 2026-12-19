@@ -4,8 +4,8 @@ import { Copy, Pencil, Pin, PinOff, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
 import { IconButton } from '@/components/ui/IconButton'
-import { useT } from '@/lib/i18n'
-import { expandPromptTemplate, exportPromptTemplatesJson, filterPromptTemplates, usePromptStore, type PromptTemplate } from '@/store/promptStore'
+import { useLocale, useT } from '@/lib/i18n'
+import { expandPromptTemplate, exportPromptTemplatesJson, filterPromptTemplates, localizePromptTemplate, usePromptStore, type PromptTemplate } from '@/store/promptStore'
 
 type Form = Pick<PromptTemplate, 'title' | 'category' | 'trigger' | 'content'> & { id?: string }
 const blank: Form = { title: '', trigger: '', category: '', content: '' }
@@ -74,7 +74,8 @@ function TemplateEditor({ initial, onDone }: { initial: Form; onDone: () => void
 function LibraryBody() {
   useDesktopLocale()
   const t = useT()
-  const templates = usePromptStore((s) => s.templates)
+  const locale = useLocale()
+  const templates = usePromptStore((s) => s.templates).map((item) => localizePromptTemplate(item, locale))
   const [form, setForm] = useState<Form | null>(null)
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')

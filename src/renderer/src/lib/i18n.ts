@@ -27,6 +27,10 @@ export function plural(t: TFn, n: number, singular: string, plural: string): str
   return t(n === 1 ? singular : plural, { n })
 }
 
+export function useLocale(): Locale {
+  return usePrefsStore((s) => s.locale)
+}
+
 export function useT(): TFn {
   const locale = usePrefsStore((s) => s.locale)
   return useCallback<TFn>((text, vars) => translate(locale, text, vars), [locale])

@@ -5,12 +5,13 @@ import { IconButton } from '@/components/ui/IconButton'
 import { MENU_SURFACE } from '@/components/ui/Menu'
 import { cn } from '@/lib/cn'
 import { useOverlayLock } from '@/lib/overlay'
-import { useT } from '@/lib/i18n'
-import { expandPromptTemplate, filterPromptTemplates, parseSlashQuery, usePromptStore, type PromptTemplate, type SlashQuery } from '@/store/promptStore'
+import { useLocale, useT } from '@/lib/i18n'
+import { expandPromptTemplate, filterPromptTemplates, localizePromptTemplate, parseSlashQuery, usePromptStore, type PromptTemplate, type SlashQuery } from '@/store/promptStore'
 
 export function usePromptSlashMenu(ref: RefObject<HTMLTextAreaElement | null>, text: string,
   setText: (text: string) => void, resize: () => void, botName: string, blocked = false) {
   const t = useT()
+  const locale = useLocale()
   const id = useId()
   const templates = usePromptStore((s) => s.templates)
   const [session, setSession] = useState<{ text: string; range: SlashQuery } | null>(null)
@@ -20,7 +21,7 @@ export function usePromptSlashMenu(ref: RefObject<HTMLTextAreaElement | null>, t
   const revision = useRef(0)
   const range = !blocked && session?.text === text ? session.range : null
   useOverlayLock(Boolean(range))
-  const items = range ? filterPromptTemplates(templates, range.query) : []
+  const items = range ? filterPromptTemplates(templates, range.query).map((item) => localizePromptTemplate(item, locale)) : []
   const active = Math.min(index, items.length) // The final row opens the library.
   const close = () => {
     revision.current++

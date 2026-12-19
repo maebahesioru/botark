@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   expandPromptTemplate, exportPromptTemplatesJson, filterPromptTemplates,
-  parseImportedPromptTemplates, parseSlashQuery, usePromptStore, type PromptTemplate
+  localizePromptTemplate, parseImportedPromptTemplates, parseSlashQuery, usePromptStore, type PromptTemplate
 } from './promptStore'
 
 const draft = { trigger: 'review', title: 'Review', category: 'Development', content: 'Read {{cursor}}' }
@@ -126,6 +126,20 @@ describe('prompt library store', () => {
     state().restoreDefaults()
     expect(state().templates.filter((t) => t.trigger === 'review')).toHaveLength(1)
     expect(state().templates.find((t) => t.builtIn && t.title === '代码审查')?.trigger).toBe('review-2')
+  })
+
+  it('localizes untouched built-in starter templates to Japanese only', () => {
+    const starter = state().templates.find((t) => t.id === 'starter-review')!
+    const ja = localizePromptTemplate(starter, 'ja')
+    expect(ja.title).toBe('コードレビュー')
+    expect(ja.category).toBe('開発')
+    expect(ja.content).toContain('コードをレビュー')
+    expect(localizePromptTemplate(starter, 'en')).toBe(starter)
+    expect(localizePromptTemplate(starter, 'zh')).toBe(starter)
+    const edited = { ...starter, title: 'My Review' }
+    const partially = localizePromptTemplate(edited, 'ja')
+    expect(partially.title).toBe('My Review')
+    expect(partially.content).toBe(ja.content)
   })
 
   it('imports atomically and preserves existing templates on repeated imports', () => {

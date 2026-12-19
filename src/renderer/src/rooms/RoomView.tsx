@@ -43,7 +43,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger, MENU_SURFACE } from '@/compon
 import { PlatformGlyph } from '@/components/ui/PlatformGlyph'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { cn } from '@/lib/cn'
-import { useT } from '@/lib/i18n'
+import { useLocale, useT } from '@/lib/i18n'
 import { shortcutLabel } from '@/lib/shortcuts'
 import { useBotStore } from '@/store/botStore'
 import {
@@ -97,6 +97,25 @@ const ROOM_SCENARIOS = [
     prompt: '请协商分工、相互评审修订各自的草稿，达成一致后由执笔者输出最终交付版本。'
   }
 ] as const
+
+const ROOM_SCENARIOS_JA: Record<string, { label: string; prompt: string }> = {
+  review: {
+    label: '案の相互レビュー',
+    prompt: '案を相互にレビューし、境界の潜在的な問題点と意見の相違を指摘し、メンバー1人を選んで最終版を統合出力してください。'
+  },
+  research: {
+    label: '共同リサーチ',
+    prompt: '重要な観点を自主的に分担して調査し、各自の結論と根拠を相互検証したうえで、構造化された調査レポートにまとめてください。'
+  },
+  'code-audit': {
+    label: 'コードレビュー',
+    prompt: 'まず明確な技術案を出し、仲間がセキュリティ・境界条件・保守性の観点で突っ込み修正し、最終版を出力してください。'
+  },
+  coauthor: {
+    label: '共同執筆',
+    prompt: '分担を相談し、互いの下書きをレビュー修正し、合意後に執筆担当が最終納品版を出力してください。'
+  }
+}
 
 /* -------------------------------------------------------------------------- */
 /* Create Room Studio (Minimalist Grok Sand Stage)                            */
@@ -674,6 +693,7 @@ const trailingMention = new RegExp(`${mentionStartPattern}([^@＠\\r\\n]*)$`, 'u
 export function RoomView({ id }: { id: string }) {
   useDesktopLocale()
   const t = useT()
+  const locale = useLocale()
   const room = useRooms((s) => s.rooms.find((r) => r.id === id))
   const speaker = useRooms((s) => s.speakers[id])
   const liveReply = useRooms((s) => s.liveReplies[id])
@@ -957,22 +977,27 @@ export function RoomView({ id }: { id: string }) {
           </div>
 
           <div className="flex max-w-xl flex-wrap justify-center gap-2">
-            {ROOM_SCENARIOS.map((sc) => (
-              <Button
-                key={sc.id}
-                size="sm"
-                onClick={() => {
-                  const lead = room.members[0]?.name
-                  setText(lead ? `@${lead} ${sc.prompt}` : sc.prompt)
-                  requestAnimationFrame(() => {
-                    textareaRef.current?.focus()
-                  })
-                }}
-                className="h-8 text-[13px] font-normal"
-              >
-                {sc.label}
-              </Button>
-            ))}
+            {ROOM_SCENARIOS.map((sc) => {
+              const localized = locale === 'ja' ? ROOM_SCENARIOS_JA[sc.id] : undefined
+              const label = localized?.label ?? sc.label
+              const prompt = localized?.prompt ?? sc.prompt
+              return (
+                <Button
+                  key={sc.id}
+                  size="sm"
+                  onClick={() => {
+                    const lead = room.members[0]?.name
+                    setText(lead ? `@${lead} ${prompt}` : prompt)
+                    requestAnimationFrame(() => {
+                      textareaRef.current?.focus()
+                    })
+                  }}
+                  className="h-8 text-[13px] font-normal"
+                >
+                  {label}
+                </Button>
+              )
+            })}
           </div>
         </div>
       ) : (
