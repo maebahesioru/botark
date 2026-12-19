@@ -1,5 +1,6 @@
 import { nativeDisplayCopy } from '../nativeDisplayCopy'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { app, BrowserWindow, dialog, ipcMain, type WebContents } from 'electron'
 import {
@@ -177,6 +178,36 @@ function ensureServer(): MobileSyncServer {
   return syncServer
 }
 
+
+const MOBILE_SYNC_ENABLED_FILE = 'mobile-sync-enabled.json'
+
+function rememberEnabled(enabled: boolean): void {
+  try {
+    writeFileSync(join(app.getPath('userData'), MOBILE_SYNC_ENABLED_FILE), `${JSON.stringify({ enabled })}\n`, { mode: 0o600 })
+  } catch {
+    /* best effort */
+  }
+}
+
+function rememberedEnabled(): boolean {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(join(app.getPath('userData'), MOBILE_SYNC_ENABLED_FILE), 'utf8'))
+    return Boolean(raw && typeof raw === 'object' && (raw as { enabled?: boolean }).enabled)
+  } catch {
+    return false
+  }
+}
+
+/** Restart the mobile sync server the user left running before the app quit. */
+export async function autoStartMobileSyncServer(): Promise<void> {
+  if (!rememberedEnabled()) return
+  try {
+    await ensureServer().start()
+  } catch (error) {
+    console.error('[mobile-sync] auto start failed', error)
+  }
+}
+
 export async function stopMobileSyncServer(): Promise<void> {
   if (syncServer) {
     await stopServer().catch(() => undefined)
@@ -198,8 +229,15 @@ export function registerMobileSyncIpc(): void {
   })
 
   ipcMain.handle(MOBILE_SYNC_CHANNELS.getState, () => ensureServer().getState())
-  ipcMain.handle(MOBILE_SYNC_CHANNELS.start, () => ensureServer().start())
-  ipcMain.handle(MOBILE_SYNC_CHANNELS.stop, stopServer)
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.start, async () => {
+    const next = await ensureServer().start()
+    rememberEnabled(true)
+    return next
+  })
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.stop, async () => {
+    rememberEnabled(false)
+    return stopServer()
+  })
   ipcMain.handle(MOBILE_SYNC_CHANNELS.rotatePairing, () => ensureServer().rotatePairing())
 
   ipcMain.handle(MOBILE_SYNC_CHANNELS.setIncludeDirectCredentials, (_event, enabled: unknown) => {
