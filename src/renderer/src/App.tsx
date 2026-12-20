@@ -9,6 +9,7 @@ import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { UpdateBanner } from '@/components/update/UpdateBanner'
 import { openSettingsFromMenu, useGlobalShortcuts } from '@/lib/shortcuts'
 import { getBridge } from '@/lib/bridge'
+import { startMcpAutoStart } from '@/services/mcpAutoStart'
 import { useRooms } from '@/rooms/roomStore'
 import { applySlackConnection } from '@/rooms/slackRooms'
 import { startAdapterBridge } from '@/services/adapterBridge'
@@ -208,36 +209,9 @@ export default function App() {
 
   useEffect(() => startPrefsSync(), [])
   useEffect(() => {
-    // Start enabled global MCP servers on launch so the "running" state survives a restart.
-    // Sequential, with retry passes: starting all MCP processes at once makes uvx-backed
-    // stdio servers contend and hang, so each start is awaited before the next.
     const workspace = getBridge()?.workspace
     if (!workspace?.manage) return
-    let cancelled = false
-    void (async () => {
-      for (let pass = 0; pass < 3 && !cancelled; pass++) {
-        try {
-          const view = await workspace.manage('global', { op: 'status' })
-          const pending = (view.servers ?? [])
-            .filter((s) => s.enabled && !s.running && !s.needsConfig)
-            .map((s) => s.name)
-          if (pending.length === 0) return
-          for (const name of pending) {
-            if (cancelled) return
-            try {
-              await workspace.manage('global', { op: 'start', server: name })
-            } catch {
-              // one failing or still-starting server must not block the rest
-            }
-          }
-        } catch {
-          // workspace bridge unavailable
-        }
-        if (cancelled) return
-        await new Promise((resolve) => setTimeout(resolve, 5000))
-      }
-    })()
-    return () => { cancelled = true }
+    return startMcpAutoStart((scope, request) => workspace.manage(scope, request))
   }, [])
   useEffect(() => window.electron?.onOpenSettings?.(openSettingsFromMenu), [])
   useEffect(() => {

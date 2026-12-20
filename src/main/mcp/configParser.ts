@@ -14,6 +14,8 @@ export interface ParsedMcpServer {
   url?: string
   headers?: Record<string, string>
   enabled: boolean
+  /** Set only by explicit start/stop actions and persisted; imported configs cannot opt in. */
+  autoStart?: boolean
   needsConfig: boolean
   unresolvedVars: string[]
 }
@@ -356,6 +358,7 @@ export function normalizeServerEntry(
     ...(url !== undefined ? { url } : {}),
     ...(headers !== undefined ? { headers } : {}),
     enabled,
+    autoStart: false,
     needsConfig: unresolvedVars.length > 0,
     unresolvedVars
   }

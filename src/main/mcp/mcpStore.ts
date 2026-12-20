@@ -31,6 +31,8 @@ export interface StoredMcpServerRecord {
   headerKeys?: string[]
   secretsEnc?: string
   enabled: boolean
+  /** Persisted explicit user consent for launch auto-start; absent in older records means false. */
+  autoStart?: boolean
   needsConfig?: boolean
   source: McpServerSource
   updatedAtMs: number
@@ -192,6 +194,7 @@ async function toStoredRecord(
     ...(headerKeys ? { headerKeys } : {}),
     ...(secretsEnc ? { secretsEnc } : {}),
     enabled: server.enabled,
+    autoStart: server.autoStart === true,
     ...(server.needsConfig ? { needsConfig: true } : {}),
     source,
     updatedAtMs: Date.now()
@@ -219,6 +222,7 @@ async function hydrateRecord(rec: StoredMcpServerRecord): Promise<HydratedMcpSer
       ...(rec.url !== undefined ? { url: rec.url } : {}),
       ...(secrets.headers ? { headers: secrets.headers } : {}),
       enabled: rec.enabled,
+      autoStart: rec.autoStart === true,
       needsConfig: Boolean(rec.needsConfig) || Boolean(decryptError),
       unresolvedVars: []
     },
@@ -335,6 +339,26 @@ export async function savePersistedServersBatch(args: {
       }
       raw.scopes[args.scopeId] = existingScope
     }
+    writeRawRegistry(raw)
+    return countPersisted(raw)
+  })
+}
+
+export async function setPersistedServerAutoStart(args: {
+  targetScope: McpConfigScope
+  scopeId: string
+  serverName: string
+  autoStart: boolean
+}): Promise<number> {
+  return withStoreLock(async () => {
+    const raw = readRawRegistry()
+    const record =
+      args.targetScope === 'global' || args.scopeId === '__global__'
+        ? raw.globalServers[args.serverName]
+        : raw.scopes[args.scopeId]?.servers[args.serverName]
+    if (!record) return countPersisted(raw)
+    record.autoStart = args.autoStart
+    record.updatedAtMs = Date.now()
     writeRawRegistry(raw)
     return countPersisted(raw)
   })

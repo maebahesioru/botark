@@ -35,7 +35,8 @@ import {
   removePersistedScope,
   removePersistedServer,
   savePersistedServer,
-  saveScopeDirectory
+  saveScopeDirectory,
+  setPersistedServerAutoStart
 } from './mcpStore'
 
 describe('mcpStore', () => {
@@ -196,5 +197,39 @@ describe('mcpStore', () => {
     await removePersistedServer({ targetScope: 'scope', scopeId: 'room-2', serverName: 'srv' })
     const afterRemove = await loadMcpRegistry()
     expect(afterRemove.scopes.get('room-2')?.servers.size).toBe(0)
+  })
+
+  it('persists explicit per-server autoStart state across hydration', async () => {
+    await savePersistedServer({
+      targetScope: 'global',
+      scopeId: '__global__',
+      source: 'manual',
+      server: {
+        name: 'auto-srv',
+        transport: 'stdio',
+        command: 'fixture',
+        enabled: true,
+        autoStart: false,
+        needsConfig: false,
+        unresolvedVars: []
+      }
+    })
+    expect((await loadMcpRegistry()).globalServers.get('auto-srv')?.config.autoStart).toBe(false)
+
+    await setPersistedServerAutoStart({
+      targetScope: 'global',
+      scopeId: '__global__',
+      serverName: 'auto-srv',
+      autoStart: true
+    })
+    expect((await loadMcpRegistry()).globalServers.get('auto-srv')?.config.autoStart).toBe(true)
+
+    await setPersistedServerAutoStart({
+      targetScope: 'global',
+      scopeId: '__global__',
+      serverName: 'auto-srv',
+      autoStart: false
+    })
+    expect((await loadMcpRegistry()).globalServers.get('auto-srv')?.config.autoStart).toBe(false)
   })
 })

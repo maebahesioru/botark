@@ -8,6 +8,9 @@ export type McpTransportType = 'stdio' | 'streamable-http' | 'sse'
 export type McpConfigScope = 'global' | 'scope'
 export type McpServerSource = 'manual' | 'import' | 'detected' | 'hermes'
 
+/** Thrown when the user declines an MCP approval dialog. Kept byte-stable for IPC callers. */
+export const MCP_USER_CANCELED_MESSAGE = '用户已取消本次操作'
+
 export interface McpServerConfigInput {
   name: string
   transport?: McpTransportType | 'auto'
@@ -26,6 +29,8 @@ export interface WorkspaceServerView {
   name: string
   running: boolean
   enabled?: boolean
+  /** Explicit user consent to start this server on launch (never inferred from imported configs). */
+  autoStart?: boolean
   needsConfig?: boolean
   transport?: McpTransportType | 'auto'
   resolvedTransport?: McpTransportType

@@ -76,6 +76,14 @@ const runTool = (
     recipient
   })
 
+async function persistedAutoStart(scopeId: string, serverName: string): Promise<boolean | undefined> {
+  const raw = JSON.parse(await readFile(getMcpRegistryPath(), 'utf8')) as {
+    globalServers?: Record<string, { autoStart?: boolean }>
+    scopes?: Record<string, { servers?: Record<string, { autoStart?: boolean }> }>
+  }
+  return raw.scopes?.[scopeId]?.servers?.[serverName]?.autoStart ?? raw.globalServers?.[serverName]?.autoStart
+}
+
 const sdkServerIndex = require.resolve('@modelcontextprotocol/sdk/server/index.js')
 const sdkStdio = require.resolve('@modelcontextprotocol/sdk/server/stdio.js')
 const sdkTypes = require.resolve('@modelcontextprotocol/sdk/types.js')
@@ -280,6 +288,10 @@ describe('workspace MCP hub', () => {
     })
     expect(imported.importedCount).toBe(1)
     expect(imported.tools.map((t) => t.name)).toContain('vs_tool__vs')
+    expect(imported.servers.find((s) => s.name === 'vs.tool')).toMatchObject({
+      autoStart: true,
+      running: true
+    })
   })
 
   it('falls back from StreamableHTTP to legacy SSEClientTransport when transport is auto', async () => {
@@ -634,5 +646,84 @@ describe('workspace MCP hub', () => {
       await stopWorkspaces()
       await mcp.close()
     }
+  })
+
+  it('persists explicit autoStart consent instead of treating imported servers as launch-enabled', async () => {
+    const file = join(root, 'auto.json')
+    await writeFile(
+      file,
+      JSON.stringify({
+        mcpServers: {
+          imported: { command: process.execPath, args: ['-e', stdioEchoScript('auto')] }
+        }
+      })
+    )
+    mocks.open.mockResolvedValue({ canceled: false, filePaths: [file] })
+    const imported = await request('room', { op: 'import' })
+    expect(imported.servers.find((s) => s.name === 'imported')).toMatchObject({
+      enabled: true,
+      autoStart: false,
+      running: false
+    })
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    expect(await persistedAutoStart('room', 'imported')).toBe(false)
+
+    // Explicit start records launch consent.
+    const started = await request('room', { op: 'start', server: 'imported' })
+    expect(started.servers.find((s) => s.name === 'imported')).toMatchObject({
+      running: true,
+      autoStart: true
+    })
+    expect(await persistedAutoStart('room', 'imported')).toBe(true)
+
+    // Explicit stop clears it and survives a main-process restart.
+    const stopped = await request('room', { op: 'stop', server: 'imported' })
+    expect(stopped.servers.find((s) => s.name === 'imported')).toMatchObject({
+      running: false,
+      autoStart: false
+    })
+    await stopWorkspaces()
+    const rehydrated = await request('room', { op: 'status' })
+    expect(rehydrated.servers.find((s) => s.name === 'imported')).toMatchObject({
+      running: false,
+      autoStart: false
+    })
+
+    // Running consent also survives a restart (the renderer starts only these).
+    await request('room', { op: 'start', server: 'imported' })
+    await stopWorkspaces()
+    const optedIn = await request('room', { op: 'status' })
+    expect(optedIn.servers.find((s) => s.name === 'imported')).toMatchObject({
+      running: false,
+      autoStart: true
+    })
+    expect(await persistedAutoStart('room', 'imported')).toBe(true)
+  })
+
+  it('clears persisted autoStart consent when the user cancels a start dialog', async () => {
+    await request('room', {
+      op: 'upsert',
+      autoStart: true,
+      server: {
+        name: 'guarded',
+        transport: 'stdio',
+        command: process.execPath,
+        args: ['-e', stdioEchoScript('guarded')]
+      }
+    })
+    expect(await persistedAutoStart('room', 'guarded')).toBe(true)
+    await stopWorkspaces()
+    expect((await request('room', { op: 'status' })).servers.find((s) => s.name === 'guarded')).toMatchObject({
+      autoStart: true,
+      running: false
+    })
+
+    mocks.confirm.mockResolvedValueOnce({ response: 0 })
+    await expect(request('room', { op: 'start', server: 'guarded' })).rejects.toThrow(/取消/)
+    expect(await persistedAutoStart('room', 'guarded')).toBe(false)
+    expect((await request('room', { op: 'status' })).servers.find((s) => s.name === 'guarded')).toMatchObject({
+      autoStart: false,
+      running: false
+    })
   })
 })
