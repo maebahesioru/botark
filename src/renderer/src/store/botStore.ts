@@ -506,7 +506,6 @@ export const useBotStore = create<BotHubState>()(
     return { selection, before, target: { ...bot, activeSessionId: sessionId } }
   }
 
-
   const commitHistory = (
     bot: Bot,
     selection: symbol,

@@ -50,20 +50,10 @@ import { probeHarkSession } from './harkSession'
 import { harkWebViewUrlAfterSignIn } from './harkWebView'
 import { reloadAccountWebViews } from '../webViewIpc'
 import { harkCreateProjectBody, harkProjectId } from '@shared/harkProjects'
+import { mapHarkToolCalls } from '@shared/harkTools'
 
 function mapHarkTools(msg: HarkChatMessage): MuseToolCallView[] | undefined {
-  if (!msg.toolCalls || msg.toolCalls.length === 0) return undefined
-  return msg.toolCalls.map((tc) => ({
-    id: tc.dispatchId,
-    name: tc.name,
-    status:
-      /^(running|pending|active|started|waiting_for_input|awaiting_input)$/i.test(tc.status)
-        ? 'running'
-        : /^(failed|errored|error)$/i.test(tc.status)
-          ? 'errored'
-          : 'completed',
-    summary: tc.url || tc.command || tc.result
-  }))
+  return mapHarkToolCalls(msg.toolCalls)
 }
 
 function mapHarkMedia(msg: HarkChatMessage): MuseMediaPartView[] | undefined {

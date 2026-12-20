@@ -29,7 +29,6 @@ import {
 import { createShardedRoomStorage } from './roomStorage'
 import { COORDINATOR_ROOM_SUFFIX } from './roomTitle'
 import { requestedTool } from './toolRequests'
-import { setSpontaneousForwarder } from './spontaneousBridge'
 
 export interface RoomTurnProgress {
   turn: number
@@ -325,16 +324,18 @@ export function appendSpontaneousBotMessage(botId: string, text: string, refId?:
     // Per-room dedupe on the source message id (re-delivered events must not double-post).
     if (refId) {
       const key = `${room.id}|${botId}|${refId}`
-      if (forwardedSpontaneousRefs.has(key)) continue
+      if (forwardedSpontaneousRefs.has(key) ||
+        room.messages.some((m) => m.authorBotId === botId && m.sourceMessageId === refId)) continue
       forwardedSpontaneousRefs.add(key)
       if (forwardedSpontaneousRefs.size > 4000) {
         forwardedSpontaneousRefs.delete(forwardedSpontaneousRefs.values().next().value!)
       }
     }
-    // Skip if the same bot text is already among the latest room posts.
-    if (room.messages.slice(-5).some((m) => m.authorBotId === botId && m.text.trim() === body)) continue
     // Append only — never submitBrief() (which would stop an active run and re-trigger room turns).
-    const post = { id: createId('post'), author: member.name, authorBotId: botId, text: body, createdAt: Date.now() }
+    const post: RoomMessage = {
+      id: createId('post'), author: member.name, authorBotId: botId, text: body,
+      ...(refId ? { sourceMessageId: refId } : {}), createdAt: Date.now()
+    }
     update(room.id, (r) => ({ ...r, messages: [...r.messages, post] }))
   }
 }
@@ -1220,6 +1221,3 @@ export async function submitBrief(
     finish()
   }
 }
-
-// botStore hydrates history without importing roomStore (which imports botStore).
-setSpontaneousForwarder(appendSpontaneousBotMessage)

@@ -368,6 +368,7 @@ export type MuseMainEvent =
       messageId: string
       text: string
       done: boolean
+      spontaneous?: boolean
       widgets?: MuseOptionWidgetView[]
       richWidgets?: MuseRichWidgetView[]
       tools?: MuseToolCallView[]

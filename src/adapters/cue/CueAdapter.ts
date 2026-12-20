@@ -228,6 +228,7 @@ export class CueAdapter implements PlatformAdapter {
         })
         this.setStatus(event.accountId, 'online')
         if (hasContent) {
+          const spontaneous = !pending && !event.requestId && !event.conversationId
           this.emit({
             type: 'message',
             message: {
@@ -237,6 +238,7 @@ export class CueAdapter implements PlatformAdapter {
               accountId: event.accountId,
               text: event.text || '',
               createdAt: Date.now(),
+              ...(spontaneous ? { spontaneous: true } : {}),
               ...(tools ? { tools } : {}),
               ...(media ? { media } : {})
             }

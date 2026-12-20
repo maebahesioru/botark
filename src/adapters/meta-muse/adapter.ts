@@ -261,6 +261,7 @@ export class MuseAdapter implements PlatformAdapter {
               sessionId: event.sessionId ?? send?.sessionId,
               text: event.text || '',
               createdAt: Date.now(),
+              ...(event.spontaneous && !send ? { spontaneous: true } : {}),
               widgets,
               richWidgets,
               tools,

@@ -115,3 +115,134 @@ it.each([
     : { ok: false, status: 0, message: `Hark POST ${path} timed out` })
   await expect(adapter.sendMessage(turn)).rejects.toMatchObject({ code })
 })
+
+it('cancels an in-flight snapshot recovery via cancelRequest when the room aborts', async () => {
+  const controller = new AbortController()
+  let snapshots = 0
+  const rpc = vi.fn(async (req: HarkRequest) => {
+    if (req.op === 'conversationSnapshot') {
+      snapshots += 1
+      if (snapshots === 1) return { ok: true, data: { conversationId: 'project', messages: [{ id: 'old' }] } }
+      return new Promise(() => undefined)
+    }
+    if (req.op === 'sendMessage') return { ok: true, data: { responseMessageId: 'answer', idempotencyKey: 'sent-id' } }
+    if (req.op === 'pollReply') return { ok: true, data: { outcome: 'timed-out', reply: null } }
+    return { ok: true, data: null }
+  })
+  const { adapter, onMessage } = setupHarkAdapter(rpc)
+  const pending = adapter.sendMessage({ ...turn, signal: controller.signal })
+  await vi.waitFor(() => expect(snapshots).toBe(2))
+  const recovery = rpc.mock.calls[3]?.[0]
+  controller.abort()
+  const outcome = await Promise.race([
+    pending.then(() => 'resolved', (error: unknown) => error),
+    new Promise((resolve) => setTimeout(() => resolve('not-cancelled'), 50))
+  ])
+  expect(recovery?.op).toBe('conversationSnapshot')
+  expect(recovery?.requestId).toEqual(expect.any(String))
+  expect(outcome).toMatchObject({ name: 'AbortError', code: 'no-reply' })
+  expect(rpc.mock.calls.at(-1)?.[0]).toEqual({ accountId: 'account', op: 'cancelRequest', requestId: recovery?.requestId })
+  expect(onMessage).not.toHaveBeenCalled()
+})
+
+it('does not publish a recovered snapshot reply when aborted before finishReply', async () => {
+  const controller = new AbortController()
+  let snapshots = 0
+  const { adapter, onMessage } = setupHarkAdapter(async (req) => {
+    if (req.op === 'conversationSnapshot') {
+      snapshots += 1
+      if (snapshots === 1) return { ok: true, data: { conversationId: 'project', messages: [{ id: 'old' }] } }
+      controller.abort()
+      return {
+        ok: true,
+        data: {
+          conversationId: 'project',
+          messages: [
+            { id: 'old', role: 'assistant', content: 'Old' },
+            { id: 'new', role: 'assistant', content: 'Recovered too late', jobStatus: 'completed' }
+          ]
+        }
+      }
+    }
+    if (req.op === 'sendMessage') return { ok: true, data: { responseMessageId: 'answer', idempotencyKey: 'sent-id' } }
+    return { ok: true, data: { outcome: 'timed-out', reply: null } }
+  })
+  await expect(adapter.sendMessage({ ...turn, signal: controller.signal }))
+    .rejects.toMatchObject({ name: 'AbortError', code: 'no-reply' })
+  expect(onMessage).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['streaming flag', { isStreaming: true }],
+  ['running job', { jobStatus: 'running' }],
+  ['streaming job', { jobStatus: 'streaming' }],
+  ['queued job', { jobStatus: 'queued' }],
+  ['failed job', { jobStatus: 'failed' }],
+  ['cancelled job', { jobStatus: 'cancelled' }],
+  ['errored job', { jobStatus: 'errored' }],
+  ['cost-capped job', { jobStatus: 'cost_capped' }],
+  ['running tool', { toolCalls: [{ dispatchId: 't1', name: 'Browser', status: 'running' }] }],
+  ['pending tool', { toolCalls: [{ id: 't1', name: 'Browser', status: 'pending' }] }],
+  ['waiting tool', { toolCalls: [{ dispatchId: 't1', name: 'Browser', status: 'waiting_for_input' }] }]
+])('does not treat a %s snapshot row as final after poll timeout', async (_label, patch) => {
+  let snapshots = 0
+  const { adapter, onMessage } = setupHarkAdapter(async (req) => {
+    if (req.op === 'conversationSnapshot') {
+      snapshots += 1
+      if (snapshots === 1) return { ok: true, data: { conversationId: 'project', messages: [{ id: 'old' }] } }
+      return {
+        ok: true,
+        data: {
+          conversationId: 'project',
+          messages: [{ id: 'old', role: 'assistant', content: 'Old' }, { id: 'partial', role: 'assistant', content: 'Partial answer', ...patch }]
+        }
+      }
+    }
+    if (req.op === 'sendMessage') return { ok: true, data: { responseMessageId: 'answer', idempotencyKey: 'sent-id' } }
+    return { ok: true, data: { outcome: 'timed-out', reply: null } }
+  })
+  await expect(adapter.sendMessage(turn)).resolves.toMatchObject({ noReply: true })
+  expect(onMessage).not.toHaveBeenCalled()
+})
+
+it('recovers terminal media-only snapshot replies and maps raw Hark tools, media, and rich widgets', async () => {
+  let snapshots = 0
+  const media = [{ kind: 'image' as const, path: 'harkatt://s3/chart.png', name: 'chart.png', mimeType: 'image/png' }]
+  const richWidgets = [{
+    kind: 'text_with_button' as const, widgetId: 'hark_act_a2', text: '',
+    buttons: [{ label: 'Connect GitHub', command: 'hark:connect:github' }]
+  }]
+  const { adapter, onMessage } = setupHarkAdapter(async (req) => {
+    if (req.op === 'conversationSnapshot') {
+      snapshots += 1
+      if (snapshots === 1) return { ok: true, data: { conversationId: 'project', messages: [{ id: 'old' }] } }
+      return {
+        ok: true,
+        data: {
+          conversationId: 'project',
+          messages: [
+            { id: 'old', role: 'assistant', content: 'Earlier answer', jobStatus: 'completed' },
+            { id: 'u2', role: 'user', content: 'Room prompt' },
+            {
+              id: 'a2', role: 'assistant', content: '', jobStatus: 'completed',
+              toolCalls: [{ dispatchId: 'disp-1', name: 'Browser', status: 'completed', url: 'https://example.com/report' }],
+              media,
+              richWidgets
+            }
+          ]
+        }
+      }
+    }
+    if (req.op === 'sendMessage') return { ok: true, data: { responseMessageId: 'answer', idempotencyKey: 'sent-id' } }
+    return { ok: true, data: { outcome: 'timed-out', reply: null } }
+  })
+  const receipt = await adapter.sendMessage(turn)
+  expect(receipt.noReply).toBeUndefined()
+  expect(onMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    id: 'hark_a2',
+    text: '',
+    tools: [{ id: 'disp-1', name: 'Browser', status: 'completed', summary: 'https://example.com/report' }],
+    media,
+    richWidgets
+  }))
+})

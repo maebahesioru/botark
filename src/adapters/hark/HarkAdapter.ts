@@ -2,6 +2,7 @@ import { statusAfterSendFailure } from '../sendFailure'
 import { createId } from '@shared/id'
 import type { HarkMainEvent } from '@shared/ipc'
 import { harkProjectId } from '@shared/harkProjects'
+import { isHarkToolRunning, mapHarkToolCalls, type HarkRawToolCall } from '@shared/harkTools'
 import { getBotHubBridge } from '../meta-muse/electronBridge'
 import { harkRpc, type HarkRequest } from './harkRequests'
 import {
@@ -338,7 +339,8 @@ export class HarkAdapter implements PlatformAdapter {
             {
               accountId: message.accountId,
               op: 'conversationSnapshot',
-              conversationId
+              conversationId,
+              requestId: createId('hark_snapshot')
             },
             message.signal
           )) as {
@@ -349,8 +351,9 @@ export class HarkAdapter implements PlatformAdapter {
               createdAt?: number
               isStreaming?: boolean
               jobStatus?: string
+              error?: string
               media?: import('../types').MuseMediaPart[]
-              toolCalls?: import('../types').MuseToolCall[]
+              toolCalls?: HarkRawToolCall[]
               richWidgets?: import('../types').MuseRichWidget[]
             }>
           } | null
@@ -360,7 +363,9 @@ export class HarkAdapter implements PlatformAdapter {
               !afterIds.includes(m.id) &&
               /assistant|bot|hark/i.test(m.role ?? '') &&
               !m.isStreaming &&
-              !/^(running|streaming|queued|pending)$/i.test(m.jobStatus ?? '') &&
+              !m.error &&
+              (!m.jobStatus || /^(completed|succeeded)$/i.test(m.jobStatus)) &&
+              !m.toolCalls?.some((tc) => isHarkToolRunning(tc.status)) &&
               Boolean(m.content?.trim() || m.media?.length || m.toolCalls?.length || m.richWidgets?.length)
           )
           const last = fresh[fresh.length - 1]
@@ -370,11 +375,13 @@ export class HarkAdapter implements PlatformAdapter {
               content: last.content ?? '',
               role: last.role ?? 'assistant',
               media: last.media,
-              tools: last.toolCalls,
+              tools: mapHarkToolCalls(last.toolCalls),
               richWidgets: last.richWidgets
             } as NonNullable<typeof reply>
           }
-        } catch {
+        } catch (error) {
+          message.signal?.throwIfAborted()
+          if (error instanceof Error && error.name === 'AbortError') throw error
           /* keep the original timeout outcome */
         }
       }

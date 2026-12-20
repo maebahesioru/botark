@@ -55,6 +55,7 @@ import {
   splitMentionSegments,
   stripFinalPrefix,
   supportsCollabRooms,
+  visibleRoomMessages,
   type CollabRoom,
   type RoomMember,
   type RoomMessage,
@@ -701,6 +702,7 @@ export function RoomView({ id }: { id: string }) {
   const progress = useRooms((s) => s.turnProgress[id])
   const error = useRooms((s) => s.errors[id])
   const audience = useRooms((s) => s.externalAudiences[id])
+  const visibleMessages = useMemo(() => visibleRoomMessages(room?.messages ?? []), [room?.messages])
 
   const bots = useBotStore((s) => s.bots)
   const infoOpen = useBotStore((s) => s.infoPanelOpen)
@@ -937,7 +939,7 @@ export function RoomView({ id }: { id: string }) {
         </div>
       </PaneHeader>
 
-      <TranscriptSearchBar conversationId={id} messages={room.messages.filter((m) => !m.localOnly)} focusMessage={focusRoomMessage} />
+      <TranscriptSearchBar conversationId={id} messages={visibleMessages} focusMessage={focusRoomMessage} />
       <RoomGoalStrip room={room} />
       {error && (
         <div className="mx-auto mt-2 flex max-w-[780px] flex-wrap items-center gap-2 px-4">
@@ -968,7 +970,7 @@ export function RoomView({ id }: { id: string }) {
       )}
 
       {/* Main Timeline or Quiet Empty Stage */}
-      {room.messages.length === 0 && !speaker ? (
+      {visibleMessages.length === 0 && !speaker ? (
         <div className="flex min-h-0 flex-1 animate-veil-in flex-col items-center justify-center gap-5 px-8 pb-6 text-center">
           <div className="flex flex-col items-center gap-3">
             <RoomAvatarCluster members={room.members} size="lg" ringClassName="ring-main" />
@@ -1009,7 +1011,7 @@ export function RoomView({ id }: { id: string }) {
           <div className="flex flex-col gap-5">
             <RoomTranscript
               members={room.members}
-              messages={liveReply ? [...room.messages.filter((m) => !m.localOnly), liveReply] : room.messages.filter((m) => !m.localOnly)}
+              messages={liveReply ? [...visibleMessages, liveReply] : visibleMessages}
               finalId={room.finalId}
               onMentionReply={insertMention}
               onExport={exportMessage}

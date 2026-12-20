@@ -199,6 +199,43 @@ describe('Muse session lifecycle', () => {
     }))
   })
 
+  it('marks only parentless proactive watch messages as spontaneous, never native-web-UI replies', async () => {
+    await manager.ensure('direct-bot', 'account')
+    const internals = manager as unknown as {
+      sessions: Map<string, { activeSessionId?: string }>
+      onChatWatchEvent(accountId: string, event: { name: string; payload: object }): void
+    }
+    internals.sessions.get('account')!.activeSessionId = 'direct'
+    const listener = vi.fn()
+    manager.onEvent(listener)
+
+    internals.onChatWatchEvent('account', {
+      name: 'message.assistant', payload: { session_id: 'direct', message_id: 'proactive-1', display_text: 'Scheduled report' }
+    })
+    expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'stream', messageId: 'muse_native_proactive-1', spontaneous: true
+    }))
+
+    listener.mockClear()
+    internals.onChatWatchEvent('account', {
+      name: 'message.user', payload: { session_id: 'direct', message_id: 'web-user-1', text: 'Private question' }
+    })
+    internals.onChatWatchEvent('account', {
+      name: 'message.assistant', payload: { session_id: 'direct', message_id: 'web-reply-1', display_text: 'Private answer' }
+    })
+    expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'stream', messageId: 'muse_native_web-reply-1'
+    }))
+    expect(listener.mock.lastCall?.[0]?.spontaneous).toBeUndefined()
+
+    listener.mockClear()
+    internals.onChatWatchEvent('account', {
+      name: 'message.assistant',
+      payload: { session_id: 'direct', message_id: 'threaded-reply', parent_message_id: 'any-user', display_text: 'Threaded answer' }
+    })
+    expect(listener.mock.lastCall?.[0]?.spontaneous).toBeUndefined()
+  })
+
   it('stops only the matching room send and ignores generic Stop and stale send IDs', async () => {
     vi.stubEnv('BOTHUB_MUSE_TRANSPORT', 'hook')
     await manager.ensure('direct-bot', 'account')

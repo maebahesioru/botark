@@ -60,6 +60,7 @@ import { applyProxyToPartition, releaseProxyPoolAccount } from './accountProxy'
 import { abortable } from '../muse-native/lifecycle'
 import type { SubscriptionHandle } from '../muse-native/gateway'
 import { historyAssistantsAfterTurn } from '../muse-native/chat'
+import { chatParentMessageId } from '../muse-native/chatExtractors'
 import {
   cleanMuseChromeUserAgent,
   hasNonEmptyHatchSession,
@@ -228,6 +229,8 @@ interface AccountSession {
   hookInstall?: Promise<void>
   chatWatch?: { client: MuseNativeClient; dispose: () => void }
   watchTexts: Map<string, string>
+  /** Last native-web-UI user prompt per session_id, used to keep 1-on-1 replies out of spontaneous forwarding. */
+  externalUserTurnAt: Map<string, number>
   /** Currently selected/active chat session_id for spontaneous watch filtering. */
   activeSessionId?: string
   roomSessions: Set<string>
@@ -384,7 +387,8 @@ export class MuseSessionManager {
           approvalSnapshots: new MuseApprovalSnapshots(),
           approvalVersion: 0,
           roomSessions: new Set(),
-          watchTexts: new Map()
+          watchTexts: new Map(),
+          externalUserTurnAt: new Map()
         }
         this.sessions.set(accountId, next)
         this.startPolling(accountId)
@@ -969,6 +973,13 @@ export class MuseSessionManager {
     if (!conversationId || conversationId === 'muse' || conversationId.startsWith('room-turn-')) return
     const eventSessionId = museEventSessionId(p)
     if (!session.activeSessionId || eventSessionId !== session.activeSessionId || session.roomSessions.has(eventSessionId)) return
+    if (e.name === 'message.user') {
+      session.externalUserTurnAt.set(eventSessionId, Date.now())
+      if (session.externalUserTurnAt.size > 64) {
+        session.externalUserTurnAt.delete(session.externalUserTurnAt.keys().next().value!)
+      }
+      return
+    }
     const id = typeof p['message_id'] === 'string' ? (p['message_id'] as string) : ''
     if (!id) return
     const watched =
@@ -981,6 +992,8 @@ export class MuseSessionManager {
       e.name === 'delta.tool_done' ||
       e.name === 'tool_call.completed'
     if (!watched) return
+    const lastExternalUserAt = session.externalUserTurnAt.get(eventSessionId) ?? 0
+    const spontaneous = !chatParentMessageId(p) && Date.now() - lastExternalUserAt > 10 * 60_000
     const widgets = parseOptionWidgets(p)
     const richWidgets = parseRichWidgets(p)
     const media = parseMediaParts(p)
@@ -1000,6 +1013,7 @@ export class MuseSessionManager {
         messageId: `muse_native_${id}`,
         text: body,
         done: false,
+        ...(spontaneous ? { spontaneous: true } : {}),
         widgets: widgets.length ? widgets : undefined,
         richWidgets: richWidgets.length ? richWidgets : undefined,
         media: media.length ? media : undefined
@@ -1017,6 +1031,7 @@ export class MuseSessionManager {
         messageId: `muse_native_${id}`,
         text: placeholder,
         done: false,
+        ...(spontaneous ? { spontaneous: true } : {}),
         widgets: widgets.length ? widgets : undefined,
         richWidgets: richWidgets.length ? richWidgets : undefined,
         media: media.length ? media : undefined
@@ -1036,6 +1051,7 @@ export class MuseSessionManager {
         messageId: `muse_native_${id}`,
         text: next,
         done: false,
+        ...(spontaneous ? { spontaneous: true } : {}),
         widgets: widgets.length ? widgets : undefined,
         richWidgets: richWidgets.length ? richWidgets : undefined,
         media: media.length ? media : undefined
@@ -1055,6 +1071,7 @@ export class MuseSessionManager {
         messageId: `muse_native_${id}`,
         text: body,
         done: isDone,
+        ...(spontaneous ? { spontaneous: true } : {}),
         widgets: widgets.length ? widgets : undefined,
         richWidgets: richWidgets.length ? richWidgets : undefined,
         media: media.length ? media : undefined
