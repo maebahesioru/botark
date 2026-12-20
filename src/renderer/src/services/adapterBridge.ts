@@ -1,3 +1,7 @@
+function shouldForwardSpontaneousMessage(_store: unknown, _bot: { id: string }, incoming: { text?: string }): boolean {
+  return Boolean(incoming.text?.trim())
+}
+
 import { getEventBot } from './sessionEvents'
 import { adapterRegistry } from "@adapters/registry"
 import type { AdapterEvent, IncomingMessage, PlatformId } from "@adapters/types"

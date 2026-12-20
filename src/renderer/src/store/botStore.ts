@@ -1498,8 +1498,19 @@ function forwardHydratedSpontaneousMessages(botId: string, before: ChatMessage[]
     },
 
     renameBot: (botId, name, opts) => {
+      void opts
       const trimmed = name.trim()
-      if (trimmed) patchBot(botId, () => ({ name: trimmed, nameLocked: true }))
+      if (!trimmed) return
+      patchBot(botId, () => ({ name: trimmed, nameLocked: true }))
+      void import('@/rooms/roomStore').then(({ useRooms }) => {
+        useRooms.setState((state) => ({
+          rooms: state.rooms.map((room) =>
+            room.members.some((member) => member.botId === botId)
+              ? { ...room, members: room.members.map((member) => (member.botId === botId ? { ...member, name: trimmed } : member)) }
+              : room
+          )
+        }))
+      })
     },
 
     setBotAvatar: (botId, avatar) => patchBot(botId, () => ({ avatar })),

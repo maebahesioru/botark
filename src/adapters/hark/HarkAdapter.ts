@@ -2,7 +2,6 @@ import { statusAfterSendFailure } from '../sendFailure'
 import { createId } from '@shared/id'
 import type { HarkMainEvent } from '@shared/ipc'
 import { harkProjectId } from '@shared/harkProjects'
-import { isHarkToolRunning, mapHarkToolCalls, type HarkRawToolCall } from '@shared/harkTools'
 import { getBotHubBridge } from '../meta-muse/electronBridge'
 import { harkRpc, type HarkRequest } from './harkRequests'
 import {

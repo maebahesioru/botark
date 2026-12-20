@@ -3,7 +3,7 @@ import type { ChildProcessByStdio } from 'node:child_process'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Readable } from 'node:stream'
 import { writeJsonAtomic } from '../jsonFile'
@@ -450,33 +450,85 @@ async function runPortalTool(
 }
 
 const PORTAL_PREFS_FILE = 'workspace-portal-prefs.json'
+const PORTAL_PREF_KEY_SEP = '\u0000'
 
 function portalPrefsPath(): string {
   return join(app.getPath('userData'), PORTAL_PREFS_FILE)
 }
 
+/** Resolve symlinks so a folder's remembered choice cannot follow a different path to the same or another root. */
+function canonicalRoot(root: string): string {
+  try {
+    return realpathSync.native(root)
+  } catch {
+    return root
+  }
+}
+
+function portalPrefKey(scope: string, root: string): string {
+  return `${scope}${PORTAL_PREF_KEY_SEP}${canonicalRoot(root)}`
+}
+
 function loadPortalPrefs(): Record<string, boolean> {
   try {
     const raw: unknown = JSON.parse(readFileSync(portalPrefsPath(), 'utf8'))
-    return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, boolean>) : {}
+    const choices =
+      raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as { choices?: unknown }).choices : undefined
+    if (!choices || typeof choices !== 'object' || Array.isArray(choices)) return {}
+    const out: Record<string, boolean> = {}
+    for (const [key, value] of Object.entries(choices as Record<string, unknown>)) {
+      if (key.includes(PORTAL_PREF_KEY_SEP) && typeof value === 'boolean') out[key] = value
+    }
+    return out
   } catch {
     return {}
   }
 }
 
-function savePortalPref(scope: string, publish: boolean): void {
-  const prefs = loadPortalPrefs()
-  prefs[scope] = publish
+function savePortalPref(scope: string, root: string, publish: boolean): void {
+  const choices = loadPortalPrefs()
+  const key = portalPrefKey(scope, root)
+  if (choices[key] === publish) return
+  choices[key] = publish
   try {
-    writeFileSync(portalPrefsPath(), `${JSON.stringify(prefs, null, 2)}\n`, { mode: 0o600 })
+    writeJsonAtomic(portalPrefsPath(), { version: 1, choices })
   } catch {
     /* best effort */
   }
 }
 
-async function confirmPublicTunnel(owner: BrowserWindow, root: string, scope: string): Promise<boolean> {
-  const remembered = loadPortalPrefs()[scope]
-  if (typeof remembered === 'boolean') return remembered
+/** Clear remembered public-tunnel consent for one scope (or every scope when omitted). */
+function clearPortalPrefs(scope?: string): void {
+  const choices = loadPortalPrefs()
+  const next: Record<string, boolean> = {}
+  let changed = false
+  for (const [key, value] of Object.entries(choices)) {
+    if (scope === undefined || key.startsWith(`${scope}${PORTAL_PREF_KEY_SEP}`)) {
+      changed = true
+      continue
+    }
+    next[key] = value
+  }
+  if (!changed) return
+  try {
+    writeJsonAtomic(portalPrefsPath(), { version: 1, choices: next })
+  } catch {
+    /* best effort */
+  }
+}
+
+function rememberedPortalChoice(scope: string, root: string): boolean | undefined {
+  return loadPortalPrefs()[portalPrefKey(scope, root)]
+}
+
+interface PortalConsent {
+  approved: boolean
+  remember: boolean
+}
+
+async function confirmPublicTunnel(owner: BrowserWindow, root: string, scope: string): Promise<PortalConsent> {
+  const remembered = rememberedPortalChoice(scope, root)
+  if (typeof remembered === 'boolean') return { approved: remembered, remember: false }
   const idleMinutes = Math.max(1, Math.round(idleTimeoutMs / 60_000))
   const choice = await dialog.showMessageBox(owner, {
     type: 'question',
@@ -498,9 +550,16 @@ async function confirmPublicTunnel(owner: BrowserWindow, root: string, scope: st
     cancelId: 0,
     noLink: true
   })
-  const approved = choice.response === 1
-  savePortalPref(scope, approved)
-  return approved
+  switch (choice.response) {
+    case 1:
+      return { approved: true, remember: false }
+    case 2:
+      return { approved: false, remember: true }
+    case 3:
+      return { approved: true, remember: true }
+    default:
+      return { approved: false, remember: false }
+  }
 }
 
 async function startTunnel(session: PortalSession): Promise<void> {
@@ -560,7 +619,7 @@ async function openPortalInternal(scopeId: string, owner: BrowserWindow, generat
   }
 
   if (tunnelEnabled) {
-    const approved = await confirmPublicTunnel(owner, root, scopeId)
+    const consent = await confirmPublicTunnel(owner, root, scopeId)
     if (!isCurrent()) return { scope: scopeId, running: false, tools: [] }
     if (consent.remember) savePortalPref(scopeId, root, consent.approved)
     if (!consent.approved) {

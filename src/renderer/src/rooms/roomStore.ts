@@ -1101,7 +1101,7 @@ export async function submitBrief(
         signal.throwIfAborted()
         if (isSupersededTurnError(error)) {
           useRooms.setState((s) => ({ liveReplies: { ...s.liveReplies, [id]: undefined } }))
-          break
+          return
         }
         failed.add(member.botId)
         const detail = error instanceof Error ? error.message : String(error)
