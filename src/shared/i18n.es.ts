@@ -2305,7 +2305,6 @@ export const ES: Record<string, string> = {
   "• Current session": "• Sesión actual",
   "• Loading a screenshot…": "• Cargando captura de pantalla…",
   "• Only the agents you checked in Settings are reachable; each task runs in a fresh, isolated conversation.\n• Every request requires a random 256-bit Bearer token (only its hash is stored on disk).\n• Closes automatically after {0} minutes of inactivity, when you click Stop, or when BotArk quits.": "• Solo son accesibles los agentes que marques en Ajustes; cada tarea se ejecuta en una conversación nueva y aislada.\n• Cada solicitud requiere un token Bearer aleatorio de 256 bits (solo se guarda su hash en el disco).\n• Se cierra automáticamente tras {0} minutos de inactividad, al hacer clic en Detener o al salir de BotArk.",
-  "• The portal closes after {0} minutes of inactivity or when you close or switch workspaces.": "• El portal se cierra tras {0} minutos de inactividad o al cerrar o cambiar de espacio de trabajo.",
   "• You must confirm each write.\n": "• Debes confirmar cada escritura.\n",
   "• {0}: {1}": "• {0}: {1}",
   "⚠️ **Grok Bot stopped ({0})**: {1}": "⚠️ **Grok Bot detenido ({0})**: {1}",
@@ -2376,5 +2375,15 @@ export const ES: Record<string, string> = {
   "decisions.expired": "Caducado",
   "decisions.jump": "Abrir conversación",
   "decisions.museShareTitle {0}": "¿Permitir que Muse comparta información con {0}?",
-  "decisions.pendingCount {0}": "{0} pendientes"
+  "decisions.pendingCount {0}": "{0} pendientes",
+  "Don’t publish (this time)": "No publicar (esta vez)",
+  "Publish once": "Publicar una vez",
+  "Always don’t publish (this folder)": "No publicar nunca (esta carpeta)",
+  "Always publish this folder": "Publicar siempre esta carpeta",
+  "• The portal closes after {0} minutes of inactivity or when you close or switch workspaces.\n": "• El portal se cierra tras {0} minutos de inactividad o al cerrar o cambiar de espacio de trabajo.\n",
+  "• “Always publish / Always don’t publish” is remembered only for this folder; reset it in Workspace Tools. It is cleared when the folder is changed or unbound.\n": "• «Publicar siempre / No publicar nunca» se recuerda solo para esta carpeta; restablécelo en Herramientas del espacio de trabajo. Se borra al cambiar de carpeta o desvincularla.\n",
+  "This folder remembers: always publish": "Esta carpeta recuerda: publicar siempre",
+  "This folder remembers: always don’t publish": "Esta carpeta recuerda: no publicar nunca",
+  "Forgot the saved portal choice; you will be asked again": "Se olvidó la elección guardada del portal; se volverá a preguntar",
+  "Reset": "Restablecer"
 }

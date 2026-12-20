@@ -1,8 +1,12 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrowserWindow } from 'electron'
+import { Server } from '@modelcontextprotocol/sdk/server/index.js'
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import { dsBotServer } from '@shared/dsBotMcp'
 
 const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
@@ -313,6 +317,52 @@ describe('workspace portal', () => {
     await writePending
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(await readFile(join(root, 'notes.txt'), 'utf-8')).toBe('hello portal\n')
+  })
+
+  it('does not open a tunnel when consent resolves while dispose is waiting on server shutdown', async () => {
+    setWorkspacePortalTunnelEnabled(true)
+    mocks.startTunnel.mockResolvedValue({
+      publicUrl: 'https://fixture.trycloudflare.com',
+      proc: { kill: vi.fn(), once: vi.fn(), exitCode: null }
+    })
+    const mcp = new Server({ name: 'Stalled dispose', version: '1' }, { capabilities: {} })
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => 'stalled-dispose',
+      enableJsonResponse: true
+    })
+    await mcp.connect(transport)
+    let deleteSeen!: () => void
+    const deleted = new Promise<void>((resolve) => { deleteSeen = resolve })
+    const http = createServer((req, res) => {
+      if (req.method === 'DELETE') {
+        deleteSeen()
+        return
+      }
+      void transport.handleRequest(req, res)
+    })
+    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+    try {
+      const port = (http.address() as { port: number }).port
+      await bindRoot('room-1', root)
+      await workspaceOp('room-1', {
+        op: 'upsert', autoStart: true, server: dsBotServer(port, 'fixture', 'scope')
+      })
+      let resolveConfirm!: (value: { response: number }) => void
+      mocks.confirm.mockImplementationOnce(() => new Promise((resolve) => { resolveConfirm = resolve }))
+      const opening = portalRequest({ op: 'open', scope: 'room-1' })
+      await vi.waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1))
+      const disposing = workspaceOp('room-1', { op: 'dispose' })
+      await deleted
+      resolveConfirm({ response: 3 })
+      await opening
+      await disposing
+      expect(mocks.startTunnel).not.toHaveBeenCalled()
+      expect((await portalRequest({ op: 'status', scope: 'room-1' })).running).toBe(false)
+    } finally {
+      await mcp.close()
+      http.closeAllConnections()
+      await new Promise<void>((resolve) => http.close(() => resolve()))
+    }
   })
 
   it('binds remembered publish consent to the folder and asks again after rebind', async () => {

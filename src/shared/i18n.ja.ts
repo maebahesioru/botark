@@ -2307,7 +2307,6 @@ export const JA: Record<string, string> = {
   "• Current session": "• 現在のセッション",
   "• Loading a screenshot…": "• スクリーンショットを読み込んでいます…",
   "• Only the agents you checked in Settings are reachable; each task runs in a fresh, isolated conversation.\n• Every request requires a random 256-bit Bearer token (only its hash is stored on disk).\n• Closes automatically after {0} minutes of inactivity, when you click Stop, or when BotArk quits.": "• 設定でチェックしたエージェントのみに到達でき、各タスクは新しい分離された会話で実行されます。\n• 各リクエストにはランダムな 256 ビット Bearer トークンが必要です（ディスクにはハッシュのみ保存されます）。\n• {0} 分間操作がない場合、「停止」をクリックした場合、または BotArk を終了した場合に自動的に閉じます。",
-  "• The portal closes after {0} minutes of inactivity or when you close or switch workspaces.": "• {0} 分間操作がない場合、またはワークスペースを閉じるか切り替えた場合にポータルは閉じます。",
   "• You must confirm each write.\n": "• 書き込みのたびに確認が必要です。\n",
   "• {0}: {1}": "• {0}: {1}",
   "⚠️ **Grok Bot stopped ({0})**: {1}": "⚠️ **Grok Bot が停止しました ({0})**: {1}",
@@ -2503,5 +2502,15 @@ export const JA: Record<string, string> = {
   "decisions.expired": "期限切れ",
   "decisions.jump": "会話を開く",
   "decisions.museShareTitle {0}": "Muse が {0} と情報を共有することを許可しますか？",
-  "decisions.pendingCount {0}": "{0} 件保留中"
+  "decisions.pendingCount {0}": "{0} 件保留中",
+  "Don’t publish (this time)": "今回は公開しない",
+  "Publish once": "今回だけ公開",
+  "Always don’t publish (this folder)": "このフォルダは常に公開しない",
+  "Always publish this folder": "このフォルダを常に公開",
+  "• The portal closes after {0} minutes of inactivity or when you close or switch workspaces.\n": "• {0} 分間操作がない場合、またはワークスペースを閉じるか切り替えた場合にポータルは閉じます。\n",
+  "• “Always publish / Always don’t publish” is remembered only for this folder; reset it in Workspace Tools. It is cleared when the folder is changed or unbound.\n": "• 「常に公開／常に公開しない」はこのフォルダだけに記憶されます。ワークスペースツールでリセットできます。フォルダを変更または解除すると自動的に消去されます。\n",
+  "This folder remembers: always publish": "このフォルダは「常に公開」と記憶しています",
+  "This folder remembers: always don’t publish": "このフォルダは「常に公開しない」と記憶しています",
+  "Forgot the saved portal choice; you will be asked again": "保存されたポータルの選択を消去しました。次回は再び確認します",
+  "Reset": "リセット"
 }

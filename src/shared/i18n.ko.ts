@@ -2307,7 +2307,6 @@ export const KO: Record<string, string> = {
   "• Current session": "• 현재 세션",
   "• Loading a screenshot…": "• 스크린샷을 불러오는 중…",
   "• Only the agents you checked in Settings are reachable; each task runs in a fresh, isolated conversation.\n• Every request requires a random 256-bit Bearer token (only its hash is stored on disk).\n• Closes automatically after {0} minutes of inactivity, when you click Stop, or when BotArk quits.": "• 설정에서 선택한 에이전트만 접근할 수 있어요. 각 작업은 격리된 새 대화에서 실행돼요.\n• 모든 요청에는 임의의 256비트 Bearer 토큰이 필요해요(디스크에는 해시만 저장돼요).\n• {0}분 동안 활동이 없거나, 중지를 클릭하거나, BotArk가 종료되면 자동으로 닫혀요.",
-  "• The portal closes after {0} minutes of inactivity or when you close or switch workspaces.": "• {0}분 동안 활동이 없거나 작업 공간을 닫거나 전환하면 포털이 닫혀요.",
   "• You must confirm each write.\n": "• 각 쓰기를 확인해야 해요.\n",
   "• {0}: {1}": "• {0}: {1}",
   "⚠️ **Grok Bot stopped ({0})**: {1}": "⚠️ **Grok Bot 중단됨 ({0})**: {1}",
@@ -2505,5 +2504,15 @@ export const KO: Record<string, string> = {
   "decisions.expired": "만료됨",
   "decisions.jump": "대화 열기",
   "decisions.museShareTitle {0}": "Muse가 {0}와 정보를 공유하도록 허용할까요?",
-  "decisions.pendingCount {0}": "{0}건 대기 중"
+  "decisions.pendingCount {0}": "{0}건 대기 중",
+  "Don’t publish (this time)": "이번에는 게시하지 않기",
+  "Publish once": "이번 한 번만 게시",
+  "Always don’t publish (this folder)": "이 폴더 항상 게시 안 함",
+  "Always publish this folder": "이 폴더 항상 게시",
+  "• The portal closes after {0} minutes of inactivity or when you close or switch workspaces.\n": "• {0}분 동안 활동이 없거나 작업 공간을 닫거나 전환하면 포털이 닫혀요.\n",
+  "• “Always publish / Always don’t publish” is remembered only for this folder; reset it in Workspace Tools. It is cleared when the folder is changed or unbound.\n": "• “항상 게시 / 항상 게시 안 함”은 이 폴더에만 기억돼요. 작업 공간 도구에서 재설정할 수 있어요. 폴더를 변경하거나 연결을 해제하면 자동으로 지워져요.\n",
+  "This folder remembers: always publish": "이 폴더는 항상 게시로 기억돼요",
+  "This folder remembers: always don’t publish": "이 폴더는 항상 게시 안 함으로 기억돼요",
+  "Forgot the saved portal choice; you will be asked again": "저장된 포털 선택을 지웠어요. 다음에는 다시 물어봐요",
+  "Reset": "재설정"
 }
