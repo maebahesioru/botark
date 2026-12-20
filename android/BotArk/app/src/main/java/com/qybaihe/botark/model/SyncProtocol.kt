@@ -39,7 +39,10 @@ enum class PlatformId(
     ORCA("orca", "Orca", "Orca"),
 
     @SerialName("ds-bot")
-    DS_BOT("ds-bot", "Deepseek Harness", "DSH");
+    DS_BOT("ds-bot", "Deepseek Harness", "DSH"),
+
+    @SerialName("today")
+    TODAY("today", "Today", "Today");
 
     val supportsQuickNewSession: Boolean
         get() = this == META_MUSE || this == GROK || this == HERMES || this == ANTIGRAVITY
@@ -58,6 +61,7 @@ enum class PlatformId(
             HERMES -> ""
             ORCA -> "https://orca.dev/docs/bots"
             DS_BOT -> ""
+            TODAY -> "https://today.ai"
         }
 
     val standaloneSubtitle: String
@@ -71,6 +75,7 @@ enum class PlatformId(
             HERMES -> tr("开源 SSE 网关")
             ORCA -> tr("本机 / 配对主机 Orca Bot")
             DS_BOT -> tr("Deepseek Harness")
+            TODAY -> "Today"
         }
 
     val standaloneTag: String
