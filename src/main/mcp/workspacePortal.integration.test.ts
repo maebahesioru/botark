@@ -68,7 +68,7 @@ async function bindRoot(scope: string, directory: string): Promise<void> {
 }
 
 async function portalRequest(
-  request: { op: 'open' | 'close' | 'status'; scope: string },
+  request: { op: 'open' | 'close' | 'status' | 'forget'; scope: string },
   eventOverride?: { sender: unknown; senderFrame: unknown }
 ): Promise<{
   running: boolean
@@ -76,6 +76,7 @@ async function portalRequest(
   publicUrl?: string
   entryUrl?: string
   localUrl?: string
+  remembered?: boolean
   error?: string
 }> {
   const handler = mocks.handle.mock.calls.find((call) => call[0] === 'botark:workspace-portal')![1]
@@ -312,6 +313,70 @@ describe('workspace portal', () => {
     await writePending
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(await readFile(join(root, 'notes.txt'), 'utf-8')).toBe('hello portal\n')
+  })
+
+  it('binds remembered publish consent to the folder and asks again after rebind', async () => {
+    setWorkspacePortalTunnelEnabled(true)
+    mocks.startTunnel.mockResolvedValue({
+      publicUrl: 'https://fixture.trycloudflare.com',
+      proc: { kill: vi.fn(), once: vi.fn(), exitCode: null }
+    })
+    mocks.confirm.mockResolvedValueOnce({ response: 3 })
+    await bindRoot('room-1', root)
+
+    const first = await portalRequest({ op: 'open', scope: 'room-1' })
+    expect(first.running).toBe(true)
+    expect(mocks.confirm).toHaveBeenCalledTimes(1)
+    expect((await portalRequest({ op: 'status', scope: 'room-1' })).remembered).toBe(true)
+
+    await portalRequest({ op: 'close', scope: 'room-1' })
+    const reopened = await portalRequest({ op: 'open', scope: 'room-1' })
+    expect(reopened.running).toBe(true)
+    expect(mocks.confirm).toHaveBeenCalledTimes(1)
+
+    const root2 = join(tempBase, 'ws2')
+    await mkdir(root2, { recursive: true })
+    await bindRoot('room-1', root2)
+    mocks.confirm.mockResolvedValueOnce({ response: 0 })
+    const rebound = await portalRequest({ op: 'open', scope: 'room-1' })
+    expect(mocks.confirm).toHaveBeenCalledTimes(2)
+    expect(rebound.running).toBe(false)
+  })
+
+  it('remembers a deny choice, exposes it in status, and forgets it on reset', async () => {
+    setWorkspacePortalTunnelEnabled(true)
+    mocks.confirm.mockResolvedValueOnce({ response: 2 })
+    await bindRoot('room-1', root)
+
+    const denied = await portalRequest({ op: 'open', scope: 'room-1' })
+    expect(denied.running).toBe(false)
+    expect((await portalRequest({ op: 'status', scope: 'room-1' })).remembered).toBe(false)
+    await portalRequest({ op: 'open', scope: 'room-1' })
+    expect(mocks.confirm).toHaveBeenCalledTimes(1)
+
+    const reset = await portalRequest({ op: 'forget', scope: 'room-1' })
+    expect(reset.remembered).toBeUndefined()
+    mocks.confirm.mockResolvedValueOnce({ response: 0 })
+    await portalRequest({ op: 'open', scope: 'room-1' })
+    expect(mocks.confirm).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not save a remembered choice for a dialog that resolves after close', async () => {
+    setWorkspacePortalTunnelEnabled(true)
+    await bindRoot('room-1', root)
+    let resolveConfirm!: (value: { response: number }) => void
+    mocks.confirm.mockImplementationOnce(() => new Promise((resolve) => { resolveConfirm = resolve }))
+
+    const opening = portalRequest({ op: 'open', scope: 'room-1' })
+    await vi.waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1))
+    await portalRequest({ op: 'close', scope: 'room-1' })
+    resolveConfirm({ response: 3 })
+    await opening
+
+    expect((await portalRequest({ op: 'status', scope: 'room-1' })).remembered).toBeUndefined()
+    mocks.confirm.mockResolvedValueOnce({ response: 0 })
+    await portalRequest({ op: 'open', scope: 'room-1' })
+    expect(mocks.confirm).toHaveBeenCalledTimes(2)
   })
 })
 

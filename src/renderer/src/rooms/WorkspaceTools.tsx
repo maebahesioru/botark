@@ -1026,6 +1026,31 @@ function WorkspaceStudioBody({
                 </Button>
               </div>
             )}
+
+            {typeof portalState?.remembered === 'boolean' && portalBridge && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-line/80 bg-surface/70 px-2 py-1.5 text-[11px]">
+                <span className="min-w-0 truncate text-ink-secondary">
+                  {portalState.remembered
+                    ? L('此目录已记住：始终公开门户', 'This folder remembers: always publish')
+                    : L('此目录已记住：始终不公开', 'This folder remembers: always don’t publish')}
+                </span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      const reset = await portalBridge.manage({ op: 'forget', scope })
+                      setPortalState(reset)
+                      setHint(L('已清除记住的公开门户选择，下次将重新询问', 'Forgot the saved portal choice; you will be asked again'))
+                    })
+                  }
+                  className="h-5 shrink-0 px-2 text-[10.5px]"
+                >
+                  {L('重置', 'Reset')}
+                </Button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-2">
