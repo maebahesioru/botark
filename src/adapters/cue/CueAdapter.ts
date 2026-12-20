@@ -534,6 +534,12 @@ export class CueAdapter implements PlatformAdapter {
             noReply: true
           }
         }
+        if (res.code === 'agents_quota_exhausted') {
+          throw new AdapterError(
+            accepted ? 'no-reply' : 'network',
+            res.message || 'Cue 会话额度已用尽，请等待额度重置或升级套餐后重试'
+          )
+        }
         throw new AdapterError(
           res.status === 401 || res.status === 403 ? 'not-connected' : 'network',
           res.message || `Cue sendMessage failed (${res.status})`
@@ -712,6 +718,7 @@ export class CueAdapter implements PlatformAdapter {
         this.setStatus(message.accountId, next, next === 'error' ? detail : undefined)
       }
       if (accepted) {
+        if (error instanceof AdapterError && error.code === 'no-reply') throw error
         throw new AdapterError('no-reply', `Cue 已收到消息，但读取回复失败：${detail}`)
       }
       throw error instanceof AdapterError ? error : new AdapterError('network', detail)

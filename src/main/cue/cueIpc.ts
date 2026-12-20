@@ -467,7 +467,7 @@ export async function runCueRpc(req: CueRpcRequest & { requestId?: string }): Pr
         : undefined
     return {
       ok: false,
-      status: code === 'cancelled' ? 499 : 500,
+      status: code === 'cancelled' ? 499 : code === 'agents_quota_exhausted' ? 429 : 500,
       ...(code ? { code } : {}),
       message: error instanceof Error ? error.message : String(error)
     }
