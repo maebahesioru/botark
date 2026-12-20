@@ -33,10 +33,9 @@ function fixture(
     id: m.botId, name: m.name, platformId: m.platform,
     accountIds: [m.accountId], activeAccountId: m.accountId, selectedAgentId: m.agentId
   } as Bot)) })
-  const listeners = new Set<(msg: IncomingMessage) => void>()
-  const emit = (msg: IncomingMessage) => { for (const listener of [...listeners]) listener(msg) }
+  let emit!: (msg: IncomingMessage) => void
   vi.spyOn(adapterRegistry, 'get').mockReturnValue({ getStatus: () => 'online',
-    onMessage: (listener: (msg: IncomingMessage) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    onMessage: (listener: typeof emit) => { emit = listener; return () => {} },
     sendMessage: async (m: OutgoingMessage): Promise<SendReceipt> => {
       const response = await respond(m)
       const data = typeof response === 'string' ? { text: response } : response
@@ -379,8 +378,8 @@ it('records only handoffs that start before a queued peer ends the round', async
   fixture('auto', async (msg) => msg.accountId === 'Muse' ? '@Helper review this' : '[FINAL]\nDone', 8, roster)
   await submitBrief('room', '@Muse @Dot start')
   const room = useRooms.getState().rooms[0]!
-  expect(new Set(room.messages.map((m) => m.author))).toEqual(new Set(['User', 'Muse', 'Dot', 'Helper']))
-  expect(room.messages.find((m) => m.author === 'Muse')?.handoffBotIds).toEqual(['helper'])
+  expect(room.messages.map((m) => m.author)).toEqual(['User', 'Muse', 'Dot'])
+  expect(room.messages[1]?.handoffBotIds).toBeUndefined()
 })
 
 it('attaches a new assignment to a peer already queued by the user', async () => {
@@ -393,7 +392,7 @@ it('attaches a new assignment to a peer already queued by the user', async () =>
   fixture('auto', send)
   await submitBrief('room', '@Muse @Dot start')
   expect(send).toHaveBeenCalledTimes(2)
-  expect(new Set(send.mock.calls.map(([m]) => m.accountId))).toEqual(new Set(['Muse', 'Dot']))
+  expect(useRooms.getState().rooms[0]?.messages[1]?.handoffBotIds).toEqual(['Dot'])
 })
 
 it('does not restore a session allocated after the user cleared the room', async () => {
@@ -521,10 +520,11 @@ it('continues queued participants after a failed turn without retrying the faile
   fixture('auto', async (msg) => {
     calls.push(msg.accountId)
     if (msg.accountId === 'Muse') throw new Error('transport timeout')
+    expect(msg.text).toContain('Muse 本轮未送达。')
     return '@Muse retry'
   })
   await submitBrief('room', '@Muse @Dot review')
-  expect(new Set(calls)).toEqual(new Set(['Muse', 'Dot']))
+  expect(calls).toEqual(['Muse', 'Dot'])
   expect(useRooms.getState().errors.room).toContain('transport timeout')
 })
 
@@ -617,8 +617,8 @@ it('lets another account take over while an interrupted member is still preparin
     finish({ sessionId: 'stopped-session' })
     await Promise.all([preparing, takeover])
   }
-  expect(respond).toHaveBeenCalledTimes(2)
-  expect(useRooms.getState().rooms[0]?.members[1]?.sessionId).toBeUndefined()
+  expect(respond).toHaveBeenCalledTimes(1)
+  expect(useRooms.getState().rooms[0]?.members[0]?.sessionId).toBeUndefined()
 })
 
 it('leaves delegated [FINAL] messages as drafts and exports the selected historical final', async () => {
@@ -819,15 +819,18 @@ it('recovers invalid tool JSON locally and continues queued peers', async () => 
       expect(msg.text).toContain('use "." for the workspace root')
       return '[TOOL] {"name":"list", "args": {"path":"@Dot"}'
     }
+    expect(msg.text).toContain('[Tool] 工具请求失败：无效的工具请求：JSON 格式有误')
     return '[FINAL]\nPartial result'
   })
   fixture('auto', send)
   await submitBrief('room', '@Muse @Dot review')
-  expect(new Set(send.mock.calls.map(([msg]) => msg.accountId))).toEqual(new Set(['Muse', 'Dot']))
+  expect(send.mock.calls.map(([msg]) => msg.accountId)).toEqual(['Muse', 'Dot'])
   expect(run).not.toHaveBeenCalled()
   const room = useRooms.getState().rooms[0]!
-  expect(room.messages.some((m) => m.author === 'Tool' && m.localOnly)).toBe(true)
-  expect(room.messages.some((m) => m.author === 'Dot')).toBe(true)
+  expect(room.messages[1]?.localOnly).toBe(true)
+  expect(room.messages[1]?.handoffBotIds).toBeUndefined()
+  expect(room.messages[2]).toMatchObject({ author: 'Tool', localOnly: true })
+  expect(room.finalId).toBe(room.messages[3]?.id)
 })
 
 it('returns a denied delegated tool request to the coordinator', async () => {
