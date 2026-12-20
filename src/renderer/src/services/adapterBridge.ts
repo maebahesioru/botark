@@ -46,9 +46,14 @@ function handleEvent(platformId: PlatformId, event: AdapterEvent): void {
       if (!bot) return
       watchdog.touch(bot.id)
       const isRoomTurn = typeof message.conversationId === "string" && message.conversationId.startsWith("room-turn-")
-      const pendingTurn = (store.messages[bot.id] ?? []).some((m) => m.role === "user" && (m.delivery === "sending" || m.delivery === "accepted"))
+      const prior = store.messages[bot.id] ?? []
+      const lastPrior = prior[prior.length - 1]
+      // A late reply to a failed/timed-out 1-on-1 send has the user message last — never leak it into rooms.
+      const awaitingOrFailed =
+        lastPrior?.role === "user" ||
+        prior.some((m) => m.role === "user" && (m.delivery === "sending" || m.delivery === "accepted"))
       store.receiveMessage({ ...message, conversationId: bot.id })
-      if (!isRoomTurn && !pendingTurn && message.text.trim() && !/^\s*\[TOOL\]/i.test(message.text)) appendSpontaneousBotMessage(bot.id, message.text, message.id)
+      if (!isRoomTurn && !awaitingOrFailed && message.text.trim() && !/^\s*\[TOOL\]/i.test(message.text)) appendSpontaneousBotMessage(bot.id, message.text, message.id)
       break
     }
     case "typing": {
@@ -391,17 +396,8 @@ export function startAdapterBridge(): () => void {
   if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", onVisibilityChange)
 
   const watchdogTimer = setInterval(checkStalledReplies, 15_000)
-  // Poll every connected bot even when it is not the selected/focused chat so
-  // proactive pushes (e.g. Muse) sync without the user having to open the bot.
   const historyTimer = setInterval(() => {
-    const store = useBotStore.getState()
-    if (store.settingsOpen || store.canvasOpen || store.webSessionOpen) return
-    for (const bot of store.bots) {
-      if (store.typing[bot.id]) continue
-      const account = store.accounts[bot.activeAccountId]
-      if (!account || account.status === "offline" || account.status === "error") continue
-      void store.refreshBotHistory(bot.id, { reason: "poll" })
-    }
+    if (isDocumentVisible()) refreshOpenBot("poll")
   }, HISTORY_POLL_INTERVAL_MS)
 
   return () => {
