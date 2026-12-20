@@ -997,7 +997,8 @@ export async function submitBrief(
   const room = roomById(id)
   const text = input.trim() || (references.length ? '请查看随附资料。' : '')
   if (!room || !text) return
-  stopRoom(id)
+  // Do NOT stop the active room run: a new message is an additional task and
+  // runs in parallel with any in-flight turns (new/old tasks are independent).
   setError(id)
   const controller = new AbortController()
   let finish!: () => void
