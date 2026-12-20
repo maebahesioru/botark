@@ -3,6 +3,7 @@ package com.qybaihe.botark.ui.screens
 import com.qybaihe.botark.tr
 import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
@@ -101,6 +103,7 @@ import com.qybaihe.botark.ui.theme.ArkSansFamily
 import com.qybaihe.botark.ui.theme.LivingPulseDot
 import com.qybaihe.botark.ui.theme.dotColor
 import com.qybaihe.botark.viewmodel.BotArkUiState
+import android.speech.RecognizerIntent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -165,6 +168,27 @@ fun ChatScreen(
             if (errorMsg != null) {
                 attachError = errorMsg
             }
+        }
+    }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        attachError = null
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { encodeFileUri(context, uri) }
+            res.onSuccess { pendingAttachments = (pendingAttachments + it).take(4) }
+            res.onFailure { attachError = it.message ?: tr("无法读取文件") }
+        }
+    }
+
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        if (!spoken.isNullOrEmpty()) {
+            draft = if (draft.isBlank()) spoken else draft.trimEnd() + " " + spoken
         }
     }
 
@@ -382,6 +406,51 @@ fun ChatScreen(
                     contentDescription = tr("添加图片或视频"),
                     tint = if (canAttach) palette.textPrimary else palette.textTertiary,
                     modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(palette.subtleFill)
+                    .clickable(enabled = canSend) {
+                        if (!canAttach) attachError = tr("发送文件请先连接电脑端") else {
+                            attachError = null
+                            filePicker.launch(arrayOf("*/*"))
+                        }
+                    }
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.InsertDriveFile,
+                    contentDescription = tr("添加文件"),
+                    tint = if (canAttach) palette.textPrimary else palette.textTertiary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(palette.subtleFill)
+                    .clickable(enabled = canSend) {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ja-JP")
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, tr("音声入力"))
+                        }
+                        runCatching { voiceLauncher.launch(intent) }
+                            .onFailure { attachError = it.message }
+                    }
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = tr("音声入力"),
+                    tint = if (canSend) palette.textPrimary else palette.textTertiary,
+                    modifier = Modifier.size(15.dp)
                 )
             }
 
@@ -780,6 +849,25 @@ private fun MediaCardPill(
             )
         }
     }
+}
+
+private const val MAX_FILE_ATTACHMENT_BYTES = 8L * 1024L * 1024L
+
+private fun encodeFileUri(context: Context, uri: Uri): Result<MobileOutboundAttachment> = runCatching {
+    val cr = context.contentResolver
+    val mime = cr.getType(uri)?.lowercase()?.trim().orEmpty().ifBlank { "application/octet-stream" }
+    val (rawName, rawSize) = queryDisplayMeta(cr, uri)
+    if (rawSize > MAX_FILE_ATTACHMENT_BYTES) throw IllegalArgumentException(tr("文件超过 8MB 限制"))
+    val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
+        ?: throw IllegalArgumentException(tr("无法读取文件"))
+    if (bytes.size > MAX_FILE_ATTACHMENT_BYTES) throw IllegalArgumentException(tr("文件超过 8MB 限制"))
+    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+    MobileOutboundAttachment(
+        name = rawName ?: "file_${System.currentTimeMillis()}",
+        mimeType = mime,
+        dataUrl = "data:$mime;base64,$b64",
+        size = bytes.size.toLong()
+    )
 }
 
 private fun encodeVisualUri(context: Context, uri: Uri): Result<MobileOutboundAttachment> = runCatching {
