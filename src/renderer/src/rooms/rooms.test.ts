@@ -33,9 +33,10 @@ function fixture(
     id: m.botId, name: m.name, platformId: m.platform,
     accountIds: [m.accountId], activeAccountId: m.accountId, selectedAgentId: m.agentId
   } as Bot)) })
-  let emit!: (msg: IncomingMessage) => void
+  const listeners = new Set<(msg: IncomingMessage) => void>()
+  const emit = (msg: IncomingMessage) => { for (const listener of [...listeners]) listener(msg) }
   vi.spyOn(adapterRegistry, 'get').mockReturnValue({ getStatus: () => 'online',
-    onMessage: (listener: typeof emit) => { emit = listener; return () => {} },
+    onMessage: (listener: (msg: IncomingMessage) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     sendMessage: async (m: OutgoingMessage): Promise<SendReceipt> => {
       const response = await respond(m)
       const data = typeof response === 'string' ? { text: response } : response
