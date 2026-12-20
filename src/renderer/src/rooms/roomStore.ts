@@ -255,7 +255,7 @@ export function setRoomAdministrator(botId: string, enabled: boolean) {
   const room: CollabRoom = {
     id: createId('room'), title: owner.name + COORDINATOR_ROOM_SUFFIX, coordinatorId: owner.id,
     members: reconcileRoomMemberList(members, bots, accounts).members,
-    messages: [], brief: '', mode: 'auto', limit: 8, createdAt: Date.now()
+    messages: [], brief: '', mode: 'auto', limit: 24, createdAt: Date.now()
   }
   useRooms.setState((s) => ({ rooms: [...s.rooms, room] }))
   return room.id
@@ -318,24 +318,22 @@ const forwardedSpontaneousRefs = new Set<string>()
 export function appendSpontaneousBotMessage(botId: string, text: string, refId?: string): void {
   const body = text.trim()
   if (!body) return
+  if (refId) {
+    const key = `${botId}|${refId}`
+    if (forwardedSpontaneousRefs.has(key)) return
+    forwardedSpontaneousRefs.add(key)
+    if (forwardedSpontaneousRefs.size > 4000) {
+      forwardedSpontaneousRefs.delete(forwardedSpontaneousRefs.values().next().value!)
+    }
+  }
   const state = useRooms.getState()
   for (const room of state.rooms) {
     const member = room.members.find((m) => m.botId === botId)
     if (!member) continue
-    // Per-room dedupe on the source message id (re-delivered events must not double-post).
-    if (refId) {
-      const key = `${room.id}|${botId}|${refId}`
-      if (forwardedSpontaneousRefs.has(key)) continue
-      forwardedSpontaneousRefs.add(key)
-      if (forwardedSpontaneousRefs.size > 4000) {
-        forwardedSpontaneousRefs.delete(forwardedSpontaneousRefs.values().next().value!)
-      }
-    }
-    // Skip if the same bot text is already among the latest room posts.
+    // Skip if the same bot text is already among the latest room posts (live vs history double delivery).
     if (room.messages.slice(-5).some((m) => m.authorBotId === botId && m.text.trim() === body)) continue
-    // Append only — never submitBrief() (which would stop an active run and re-trigger room turns).
-    const post = { id: createId('post'), author: member.name, authorBotId: botId, text: body, createdAt: Date.now() }
-    update(room.id, (r) => ({ ...r, messages: [...r.messages, post] }))
+    // Post through the normal room pipeline so the room turn fires (coordinator / @mentions / auto first member).
+    void submitBrief(room.id, body, { author: member.name, messageId: createId('post') })
   }
 }
 
@@ -478,7 +476,7 @@ export function addRoom(title: string, ids: string[], mode: CollabRoom['mode'], 
       ...freshRoomSession(bot.platformId)
     }
   })
-  if (members.length < 2 || members.length > 6) throw new Error('请选择 2–6 位成员')
+  if (members.length < 2 || members.length > 12) throw new Error('请选择 2–12 位成员')
   if (!Number.isInteger(limit) || limit < 1 || limit > 24) throw new Error('轮数应为 1–24')
   const room: CollabRoom = {
     id: createId('room'),
@@ -524,7 +522,7 @@ export function addMemberToRoom(roomId: string, botId: string): { ok: boolean; e
   if (room.members.some((m) => m.botId === botId)) {
     return { ok: false, error: '该 Bot 已在群聊中' }
   }
-  if (room.members.length >= 6) {
+  if (room.members.length >= 12) {
     return { ok: false, error: '群聊成员已达上限（6 位）' }
   }
   const { bots, accounts } = useBotStore.getState()
@@ -592,7 +590,7 @@ export function moveMemberToRoom(
   if (source.members.length <= 1) {
     return { ok: false, error: '当前群聊至少需要保留一位成员' }
   }
-  if (target.members.length >= 6) {
+  if (target.members.length >= 12) {
     return { ok: false, error: '目标群聊成员已达上限（6 位）' }
   }
   if (target.members.some((m) => m.botId === botId)) {
@@ -998,7 +996,8 @@ export async function submitBrief(
   const room = roomById(id)
   const text = input.trim() || (references.length ? '请查看随附资料。' : '')
   if (!room || !text) return
-  stopRoom(id)
+  // Do NOT stop the active room run: a new message is an additional task and
+  // runs in parallel with any in-flight turns (new/old tasks are independent).
   setError(id)
   const controller = new AbortController()
   let finish!: () => void
@@ -1040,17 +1039,19 @@ export async function submitBrief(
     const failed = new Set<string>()
     const toolRecovery = new Set<string>()
     const isQueued = (botId: string) => queue.some(({ member }) => member.botId === botId)
-    for (let turn = 0; queue.length; turn++) {
+    let turnCounter = 0
+    let stopAll = false
+    let inFlight = 0
+    const runningMembers = new Set<string>()
+    const runOne = async (
+      next: { member: RoomMember; trigger: RoomMessage; handoff?: RoomMessage },
+      turn: number
+    ): Promise<void> => {
       signal.throwIfAborted()
       const current = roomById(id)
-      if (!current) break
-      if (turn >= current.limit) {
-        setError(id, `已达 ${current.limit} 轮上限，待回复：${queue.map(({ member }) => '@' + member.name).join('、')}`)
-        break
-      }
-      const next = queue.shift()!
+      if (!current) return
       const member = current.members.find((m) => m.botId === next.member.botId)
-      if (!member) continue
+      if (!member) return
       const isCoordinator = member.botId === coordinator?.botId
       if (next.handoff) recordHandoff(id, next.handoff, member.botId)
       const pendingKey = JSON.stringify([id, turnLockKey(member)])
@@ -1075,9 +1076,9 @@ export async function submitBrief(
         }
         signal.throwIfAborted()
         const active = roomById(id)
-        if (!active) break
+        if (!active) return
         const currentMember = active.members.find((m) => m.botId === member.botId)
-        if (!currentMember) continue
+        if (!currentMember) return
         pending = memberReply(active, currentMember, next.trigger, postId, signal, {
           prepMs: timeouts?.prepMs ?? ROOM_PREP_TIMEOUT_MS,
           turnMs: timeouts?.turnMs ?? ROOM_TURN_TIMEOUT_MS
@@ -1101,15 +1102,15 @@ export async function submitBrief(
           rooms: s.rooms.map((r) => r.id === id ? { ...r, messages: [...r.messages, notice] } : r),
           liveReplies: { ...s.liveReplies, [id]: undefined }
         }))
-        if (isCoordinator) break
+        if (isCoordinator) { stopAll = true; return }
         if (coordinator && !isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: notice })
-        continue
+        return
       } finally {
         if (pending && pendingTurns.get(pendingKey) === pending) pendingTurns.delete(pendingKey)
       }
       signal.throwIfAborted()
       const latest = roomById(id)
-      if (!latest) break
+      if (!latest) return
       // Use the roster from the prompt to resolve names, then deliver by current bot ID.
       const classified = classifyRoomReply(reply.finalBubble ?? reply.text, member.botId, current.members, latest, reply.media.length > 0)
       const currentMembers = new Map(latest.members.map((m) => [m.botId, m]))
@@ -1149,7 +1150,7 @@ export async function submitBrief(
         } : r),
         liveReplies: { ...s.liveReplies, [id]: undefined }
       }))
-      if (done) break
+      if (done) return
       if (toolRequest) {
         let resultText: string
         let toolFailed = false
@@ -1161,7 +1162,7 @@ export async function submitBrief(
           requestedToolName = tool.name
           if (turn + 1 >= latest.limit) {
             setError(id, `已达 ${latest.limit} 轮上限，工具 ${tool.name} 尚未执行。`)
-            break
+            return
           }
           const bridge = getBridge()?.workspace
           if (!bridge) throw new Error('工作区不可用')
@@ -1188,15 +1189,16 @@ export async function submitBrief(
           queue.unshift({ member, trigger: result })
         } else if (coordinator && !isCoordinator) {
           if (!isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: result })
-        } else if (!queue.length && turn + 1 < latest.limit && !toolRecovery.has(member.botId)) {
+        } else if (!queue.length && runningMembers.size <= 1 && turn + 1 < latest.limit && !toolRecovery.has(member.botId)) {
           toolRecovery.add(member.botId)
           queue.push({ member, trigger: result })
         }
-        continue
+        return
       }
       for (const botId of targets) {
         const target = currentMembers.get(botId)
         if (!target || botId === member.botId || failed.has(botId)) continue
+        if (runningMembers.has(botId)) continue
         const queued = queue.find(({ member }) => member.botId === botId)
         if (queued) {
           queued.trigger = post
@@ -1206,6 +1208,44 @@ export async function submitBrief(
         }
       }
     }
+
+    // Run member turns with a bounded worker pool so delegated teammates execute in parallel.
+    const workerCount = Math.min(8, Math.max(1, room.members.length))
+    const runWorker = async (): Promise<void> => {
+      for (;;) {
+        if (stopAll) return
+        signal.throwIfAborted()
+        const cur = roomById(id)
+        if (!cur) return
+        if (!queue.length) {
+          if (inFlight > 0) {
+            await new Promise((r) => setTimeout(r, 25))
+            continue
+          }
+          return
+        }
+        if (turnCounter >= cur.limit) {
+          stopAll = true
+          setError(id, `已达 ${cur.limit} 轮上限，待回复：${queue.map(({ member }) => '@' + member.name).join('、')}`)
+          return
+        }
+        const item = queue.shift()!
+        if (runningMembers.has(item.member.botId)) {
+          // Same member is already running a turn in parallel; do not start a duplicate turn.
+          continue
+        }
+        const myTurn = turnCounter++
+        inFlight++
+        runningMembers.add(item.member.botId)
+        try {
+          await runOne(item, myTurn)
+        } finally {
+          runningMembers.delete(item.member.botId)
+          inFlight--
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()))
   } catch (e) {
     if (!signal.aborted) setError(id, e instanceof Error ? e.message : String(e))
   } finally {
