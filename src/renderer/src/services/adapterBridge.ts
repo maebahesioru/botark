@@ -1,7 +1,3 @@
-function shouldForwardSpontaneousMessage(_store: unknown, _bot: { id: string }, incoming: { text?: string }): boolean {
-  return Boolean(incoming.text?.trim())
-}
-
 import { getEventBot } from './sessionEvents'
 import { adapterRegistry } from "@adapters/registry"
 import type { AdapterEvent, IncomingMessage, PlatformId } from "@adapters/types"
@@ -9,6 +5,29 @@ import { useBotStore } from "@/store/botStore"
 import { HISTORY_POLL_INTERVAL_MS, historyRefreshCoordinator, type HistoryRefreshReason } from "@/store/historyRefresh"
 import { replyWatchdog as watchdog } from "@/store/replyWatchdog"
 import { appendSpontaneousBotMessage } from "@/rooms/roomStore"
+import type { Bot } from "@/types"
+
+const SPONTANEOUS_RECENT_TURN_MS = 10 * 60_000
+
+function shouldForwardSpontaneousMessage(
+  store: ReturnType<typeof useBotStore.getState>,
+  bot: Bot,
+  message: IncomingMessage
+): boolean {
+  if (!message.spontaneous || message.replyTo) return false
+  const text = message.text.trim()
+  if (!text || /^\s*\[TOOL\]/i.test(text)) return false
+  if (store.typing[bot.id] || store.activity[message.accountId]?.busy) return false
+  const now = Date.now()
+  const prior = store.messages[bot.id] ?? []
+  for (let i = prior.length - 1; i >= 0; i--) {
+    const entry = prior[i]!
+    if (entry.role !== "user" || entry.accountId !== message.accountId) continue
+    if (entry.delivery === "sending" || entry.delivery === "accepted") return false
+    if (now - (entry.createdAt ?? 0) < SPONTANEOUS_RECENT_TURN_MS) return false
+  }
+  return true
+}
 
 /** Clear stale "thinking" and flag the unanswered message. */
 function checkStalledReplies(): void {
@@ -49,22 +68,9 @@ function handleEvent(platformId: PlatformId, event: AdapterEvent): void {
       const bot = getEventBot(store.bots, accountId, message.conversationId, message.sessionId)
       if (!bot) return
       watchdog.touch(bot.id)
-      const isRoomTurn = typeof message.conversationId === "string" && message.conversationId.startsWith("room-turn-")
-      const pendingTurn = (store.messages[bot.id] ?? []).some((m) => m.role === "user" && (m.delivery === "sending" || m.delivery === "accepted"))
+      const forwardToRooms = shouldForwardSpontaneousMessage(store, bot, message)
       store.receiveMessage({ ...message, conversationId: bot.id })
-      if (
-        !isRoomTurn &&
-        !pendingTurn &&
-        (message.text.trim() || message.media?.length) &&
-        !/^\s*\[TOOL\]/i.test(message.text)
-      ) {
-        appendSpontaneousBotMessage(bot.id, message.text, message.id, message.media, {
-          accountId: message.accountId,
-          platform: platformId,
-          agentId: message.agentId,
-          sessionId: message.sessionId
-        })
-      }
+      if (forwardToRooms) appendSpontaneousBotMessage(bot.id, message.text, message.id)
       break
     }
     case "typing": {
@@ -320,8 +326,8 @@ export function startAdapterBridge(): () => void {
           if (avatarDataUrl && !bot.avatar) {
             store.setBotAvatar(bot.id, avatarDataUrl)
           }
-          if (displayName && !bot.nameLocked && /^(?:Meta Muse|Muse)(?:\s+\d+)?$/i.test(bot.name.trim())) {
-            store.renameBot(bot.id, `Muse · ${displayName}`)
+          if (displayName && /^(?:Meta Muse|Muse)(?:\s+\d+)?$/i.test(bot.name.trim())) {
+            store.renameBot(bot.id, `Muse · ${displayName}`, { lock: false })
           }
         }
       })
@@ -411,17 +417,8 @@ export function startAdapterBridge(): () => void {
   if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", onVisibilityChange)
 
   const watchdogTimer = setInterval(checkStalledReplies, 15_000)
-  // Poll every connected bot even when it is not the selected/focused chat so
-  // proactive pushes (e.g. Muse) sync without the user having to open the bot.
   const historyTimer = setInterval(() => {
-    const store = useBotStore.getState()
-    if (store.settingsOpen || store.canvasOpen || store.webSessionOpen) return
-    for (const bot of store.bots) {
-      if (store.typing[bot.id]) continue
-      const account = store.accounts[bot.activeAccountId]
-      if (!account || account.status === "offline" || account.status === "error") continue
-      void store.refreshBotHistory(bot.id, { reason: "poll" })
-    }
+    if (isDocumentVisible()) refreshOpenBot("poll")
   }, HISTORY_POLL_INTERVAL_MS)
 
   return () => {

@@ -9,7 +9,7 @@ import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { UpdateBanner } from '@/components/update/UpdateBanner'
 import { openSettingsFromMenu, useGlobalShortcuts } from '@/lib/shortcuts'
 import { getBridge } from '@/lib/bridge'
-import { useRooms } from '@/rooms/roomStore'
+import { syncRoomMemberNames, useRooms } from '@/rooms/roomStore'
 import { applySlackConnection } from '@/rooms/slackRooms'
 import { startAdapterBridge } from '@/services/adapterBridge'
 import { startMobileSyncBridge } from '@/services/mobileSyncBridge'
@@ -208,6 +208,44 @@ export default function App() {
   }, [])
 
   useEffect(() => startPrefsSync(), [])
+  useEffect(() => {
+    const sync = (): void => syncRoomMemberNames()
+    sync()
+    const timer = setTimeout(sync, 1500)
+    const unsubscribe = useBotStore.subscribe(sync)
+    return () => {
+      clearTimeout(timer)
+      unsubscribe()
+    }
+  }, [])
+  useEffect(() => {
+    const state = useBotStore.getState()
+    for (const bot of state.bots) {
+      if (bot.platformId !== 'today') continue
+      for (const accountId of bot.accountIds) {
+        const account = state.accounts[accountId]
+        if (account && account.status === 'offline') void state.connectAccount(account.id)
+      }
+    }
+  }, [])
+  useEffect(() => {
+    // Keep room member/message author labels in sync with current bot names.
+    syncRoomMemberNames()
+    const unsubscribe = useBotStore.subscribe(() => syncRoomMemberNames())
+    const timer = window.setTimeout(() => {
+      syncRoomMemberNames()
+      // Reconnect persisted Today accounts after a restart so their polling loop resumes.
+      const state = useBotStore.getState()
+      for (const bot of state.bots) {
+        if (bot.platformId !== 'today') continue
+        for (const accountId of bot.accountIds) {
+          const account = state.accounts[accountId]
+          if (account && (account.status === 'offline' || account.status === 'error')) void state.connectAccount(accountId)
+        }
+      }
+    }, 1200)
+    return () => { unsubscribe(); window.clearTimeout(timer) }
+  }, [])
   useEffect(() => {
     // Start enabled global MCP servers on launch so the "running" state survives a restart.
     // Sequential, with retry passes: starting all MCP processes at once makes uvx-backed

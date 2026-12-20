@@ -83,6 +83,35 @@ if (typeof window !== 'undefined') {
   window.addEventListener?.('pagehide', flushRoomPersistence)
 }
 
+
+/** Re-apply current bot names to persisted room members and authored messages. */
+export function syncRoomMemberNames(): void {
+  const bots = useBotStore.getState().bots
+  const nameByBotId = new Map(bots.map((bot) => [bot.id, bot.name] as const))
+  let changed = false
+  useRooms.setState((state) => {
+    const rooms = state.rooms.map((room) => {
+      const nextMembers = room.members.map((member) => {
+        const current = nameByBotId.get(member.botId)
+        return current && current !== member.name ? { ...member, name: current } : member
+      })
+      if (!nextMembers.some((member, index) => member !== room.members[index])) return room
+      const renames = new Map(
+        room.members
+          .map((member, index) => [member.name, nextMembers[index]!.name] as const)
+          .filter(([from, to]) => from !== to)
+      )
+      const messages = room.messages.map((message) => {
+        const renamed = renames.get(message.author)
+        return renamed ? { ...message, author: renamed } : message
+      })
+      changed = true
+      return { ...room, members: nextMembers, messages }
+    })
+    return changed ? { rooms } : {}
+  })
+}
+
 export const useRooms = create<RoomState>()(
   persist(
     (): RoomState => ({
@@ -1101,8 +1130,7 @@ export async function submitBrief(
         signal.throwIfAborted()
         if (isSupersededTurnError(error)) {
           useRooms.setState((s) => ({ liveReplies: { ...s.liveReplies, [id]: undefined } }))
-          return
-        }
+        } else {
         failed.add(member.botId)
         const detail = error instanceof Error ? error.message : String(error)
         const delivered = error instanceof RoomTurnError && error.delivered
@@ -1118,12 +1146,13 @@ export async function submitBrief(
           rooms: s.rooms.map((r) => r.id === id ? { ...r, messages: [...r.messages, notice] } : r),
           liveReplies: { ...s.liveReplies, [id]: undefined }
         }))
-        if (isCoordinator) { stopAll = true; return }
-        if (coordinator && !isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: notice })
-        return
-      } finally {
+        if (isCoordinator) { stopAll = true }
+        else if (coordinator && !isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: notice })
+        }
         if (pending && pendingTurns.get(pendingKey) === pending) pendingTurns.delete(pendingKey)
+        return
       }
+      if (pending && pendingTurns.get(pendingKey) === pending) pendingTurns.delete(pendingKey)
       signal.throwIfAborted()
       const latest = roomById(id)
       if (!latest) return

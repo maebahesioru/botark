@@ -329,5 +329,14 @@ export class TodayAdapter implements PlatformAdapter {
 }
 
 export function createTodayAdapter(): TodayAdapter {
-  return new TodayAdapter()
+  const adapter = new TodayAdapter()
+  // Auto-resume saved Today accounts on app launch so proactive polling starts even
+  // when the persisted connection status is stale (and without opening Settings).
+  void adapter.listAccounts().then((accounts) => {
+    for (const account of accounts) {
+      if (adapter.getStatus(account.id) === 'online') continue
+      void adapter.connect(account.id).catch(() => undefined)
+    }
+  })
+  return adapter
 }
