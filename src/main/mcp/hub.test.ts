@@ -12,7 +12,7 @@ import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import type { BrowserWindow } from 'electron'
-import type { WorkspaceRequest, WorkspaceView } from '@shared/workspace'
+import { MCP_USER_CANCELED_MESSAGE, type WorkspaceRequest, type WorkspaceView } from '@shared/workspace'
 
 const mocks = vi.hoisted(() => ({
   open: vi.fn(),
@@ -766,7 +766,29 @@ describe('workspace MCP hub', () => {
     })
 
     mocks.confirm.mockResolvedValueOnce({ response: 0 })
-    await expect(request('room', { op: 'start', server: 'guarded' })).rejects.toThrow(/取消/)
+    await expect(request('room', { op: 'start', server: 'guarded' })).rejects.toThrow(MCP_USER_CANCELED_MESSAGE)
+    expect(mocks.confirm).toHaveBeenCalledTimes(2)
+    expect(mocks.confirm.mock.lastCall?.[1].buttons).toEqual([
+      'Cancel', 'Allow once', "Always allow (don't ask again)"
+    ])
+    expect(await persistedAutoStart('room', 'guarded')).toBe(false)
+    const canceled = await request('room', { op: 'status' })
+    expect(canceled.servers.find((s) => s.name === 'guarded')).toMatchObject({
+      autoStart: false,
+      running: false
+    })
+    expect(canceled.rememberedApprovals).toEqual([])
+
+    // Cancelling after previously choosing Always allow (then resetting approvals) also clears autoStart.
+    mocks.confirm.mockResolvedValueOnce({ response: 2 })
+    await request('room', { op: 'start', server: 'guarded' })
+    expect(await persistedAutoStart('room', 'guarded')).toBe(true)
+    await stopWorkspaces()
+    await request('room', { op: 'clearApprovals' })
+    expect((await request('room', { op: 'status' })).rememberedApprovals).toEqual([])
+
+    mocks.confirm.mockResolvedValueOnce({ response: 0 })
+    await expect(request('room', { op: 'start', server: 'guarded' })).rejects.toThrow(MCP_USER_CANCELED_MESSAGE)
     expect(await persistedAutoStart('room', 'guarded')).toBe(false)
     expect((await request('room', { op: 'status' })).servers.find((s) => s.name === 'guarded')).toMatchObject({
       autoStart: false,
