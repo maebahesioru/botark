@@ -317,22 +317,24 @@ const forwardedSpontaneousRefs = new Set<string>()
 export function appendSpontaneousBotMessage(botId: string, text: string, refId?: string): void {
   const body = text.trim()
   if (!body) return
-  if (refId) {
-    const key = `${botId}|${refId}`
-    if (forwardedSpontaneousRefs.has(key)) return
-    forwardedSpontaneousRefs.add(key)
-    if (forwardedSpontaneousRefs.size > 4000) {
-      forwardedSpontaneousRefs.delete(forwardedSpontaneousRefs.values().next().value!)
-    }
-  }
   const state = useRooms.getState()
   for (const room of state.rooms) {
     const member = room.members.find((m) => m.botId === botId)
     if (!member) continue
-    // Skip if the same bot text is already among the latest room posts (live vs history double delivery).
+    // Per-room dedupe on the source message id (re-delivered events must not double-post).
+    if (refId) {
+      const key = `${room.id}|${botId}|${refId}`
+      if (forwardedSpontaneousRefs.has(key)) continue
+      forwardedSpontaneousRefs.add(key)
+      if (forwardedSpontaneousRefs.size > 4000) {
+        forwardedSpontaneousRefs.delete(forwardedSpontaneousRefs.values().next().value!)
+      }
+    }
+    // Skip if the same bot text is already among the latest room posts.
     if (room.messages.slice(-5).some((m) => m.authorBotId === botId && m.text.trim() === body)) continue
-    // Post through the normal room pipeline so the room turn fires (coordinator / @mentions / auto first member).
-    void submitBrief(room.id, body, { author: member.name, messageId: createId('post') })
+    // Append only — never submitBrief() (which would stop an active run and re-trigger room turns).
+    const post = { id: createId('post'), author: member.name, authorBotId: botId, text: body, createdAt: Date.now() }
+    update(room.id, (r) => ({ ...r, messages: [...r.messages, post] }))
   }
 }
 
