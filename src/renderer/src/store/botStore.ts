@@ -518,7 +518,7 @@ function forwardHydratedSpontaneousMessages(botId: string, before: ChatMessage[]
     const text = (m.text ?? '').trim()
     const delivery = (m as { delivery?: string }).delivery
     const partial = delivery === 'sending' || delivery === 'accepted' || delivery === 'streaming'
-    if (m.role === 'bot' && !beforeIds.has(m.id) && prevRole !== 'user' && text && !partial) {
+    if (m.role === 'bot' && !beforeIds.has(m.id) && prevRole !== 'user' && text && !partial && !/^\s*\[TOOL\]/i.test(text)) {
       const refs = (m.attachments ?? [])
         .map((a) => {
           const x = a as unknown as Record<string, unknown>
