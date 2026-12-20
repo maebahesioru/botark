@@ -365,10 +365,18 @@ export function appendSpontaneousBotMessage(
   for (const room of state.rooms) {
     const member = room.members.find((m) => m.botId === botId)
     if (!member) continue
-    // Skip if the same bot text is already among the latest room posts (live vs history double delivery).
-    if (body && room.messages.slice(-5).some((m) => m.authorBotId === botId && m.text.trim() === body)) continue
-    // Post through the normal room pipeline so the room turn fires (coordinator / @mentions / auto first member).
-    void submitBrief(room.id, body, { author: member.name, messageId: createId('post'), media, mediaSource })
+    const messageId = refId ?? createId('post')
+    if (room.messages.some((m) => m.id === messageId)) continue
+    const post: RoomMessage = {
+      id: messageId,
+      author: member.name,
+      authorBotId: botId,
+      text: body,
+      ...(media?.length ? { media } : {}),
+      ...(media?.length && mediaSource ? { mediaSource } : {}),
+      createdAt: Date.now()
+    }
+    update(room.id, (r) => ({ ...r, messages: [...r.messages, post] }))
   }
 }
 
@@ -1018,15 +1026,71 @@ export function retryRoomBrief(id: string, botId?: string): Promise<void> {
   return submitBrief(id, brief)
 }
 
+
+const PENDING_RUNS_KEY = 'botark-collaboration-pending-runs'
+
+interface PendingRoomRun {
+  messageId: string
+  roomId: string
+  text: string
+  author: string
+  references: RoomReference[]
+}
+
+function readPendingRuns(): PendingRoomRun[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(PENDING_RUNS_KEY)
+    const parsed = raw ? (JSON.parse(raw) as unknown) : []
+    return Array.isArray(parsed) ? (parsed as PendingRoomRun[]) : []
+  } catch {
+    return []
+  }
+}
+
+function writePendingRuns(entries: PendingRoomRun[]): void {
+  try {
+    if (entries.length) globalThis.localStorage?.setItem(PENDING_RUNS_KEY, JSON.stringify(entries))
+    else globalThis.localStorage?.removeItem(PENDING_RUNS_KEY)
+  } catch { /* ignore */ }
+}
+
+function rememberPendingRun(entry: PendingRoomRun): void {
+  const next = readPendingRuns().filter((item) => item.messageId !== entry.messageId)
+  next.push(entry)
+  writePendingRuns(next)
+}
+
+function forgetPendingRun(messageId: string): void {
+  writePendingRuns(readPendingRuns().filter((item) => item.messageId !== messageId))
+}
+
+/** Re-run room briefs that were in flight when the app last terminated. */
+export function resumePendingRoomRuns(): void {
+  const pending = readPendingRuns()
+  if (!pending.length) return
+  writePendingRuns([])
+  for (const entry of pending) {
+    if (!useRooms.getState().rooms.some((room) => room.id === entry.roomId)) continue
+    void submitBrief(entry.roomId, entry.text, {
+      author: entry.author,
+      messageId: entry.messageId,
+      references: entry.references ?? [],
+      skipPost: true
+    })
+  }
+}
+
 export async function submitBrief(
   id: string,
   input: string,
-  { author = 'User', messageId = createId('post'), references = [], slackDestination, timeouts, media, mediaSource }: {
+  { author = 'User', messageId = createId('post'), authorBotId, references = [], slackDestination, timeouts, media, mediaSource, skipPost = false }: {
     author?: string
+    authorBotId?: string
     messageId?: string
     references?: RoomReference[]
     media?: import('@adapters/types').MuseMediaPart[]
     mediaSource?: RoomMessage['mediaSource']
+    skipPost?: boolean
     slackDestination?: SlackDestination
     timeouts?: { prepMs?: number; turnMs?: number; predecessorGraceMs?: number }
   } = {}
@@ -1046,13 +1110,14 @@ export async function submitBrief(
   const signal = controller.signal
   runs.set(id, run)
   const message: RoomMessage = {
-    id: messageId, author, text, createdAt: Date.now(),
+    id: messageId, author, ...(authorBotId ? { authorBotId } : {}), text, createdAt: Date.now(),
     ...(references.length ? { references } : {}),
     ...(media?.length ? { media } : {}),
     ...(media?.length && mediaSource ? { mediaSource } : {})
   }
   try {
-    update(id, (r) => ({ ...r, brief: text, finalId: undefined, messages: [...r.messages, message] }))
+    rememberPendingRun({ messageId, roomId: id, text, author, references })
+    update(id, (r) => ({ ...r, brief: text, finalId: undefined, messages: skipPost ? r.messages : [...r.messages, message] }))
     const coordinator = room.members.find((m) => m.botId === room.coordinatorId)
     const initial = coordinator ? [coordinator] : mentions(text, room.members)
     if (!initial.length && room.mode === 'auto') {
@@ -1294,6 +1359,7 @@ export async function submitBrief(
   } catch (e) {
     if (!signal.aborted) setError(id, e instanceof Error ? e.message : String(e))
   } finally {
+    forgetPendingRun(messageId)
     if (runs.get(id) === run) {
       runs.delete(id)
       useRooms.setState((s) => ({

@@ -9,7 +9,7 @@ import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { UpdateBanner } from '@/components/update/UpdateBanner'
 import { openSettingsFromMenu, useGlobalShortcuts } from '@/lib/shortcuts'
 import { getBridge } from '@/lib/bridge'
-import { syncRoomMemberNames, useRooms } from '@/rooms/roomStore'
+import { resumePendingRoomRuns, syncRoomMemberNames, useRooms } from '@/rooms/roomStore'
 import { applySlackConnection } from '@/rooms/slackRooms'
 import { startAdapterBridge } from '@/services/adapterBridge'
 import { startMobileSyncBridge } from '@/services/mobileSyncBridge'
@@ -243,6 +243,7 @@ export default function App() {
           if (account && (account.status === 'offline' || account.status === 'error')) void state.connectAccount(accountId)
         }
       }
+      resumePendingRoomRuns()
     }, 1200)
     return () => { unsubscribe(); window.clearTimeout(timer) }
   }, [])

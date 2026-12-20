@@ -438,7 +438,11 @@ export async function resolveMuseArtifactFile(
       ['artifacts.list', {}],
       ['fs.library', {}],
       ['fs.list', { path: 'workspace' }],
-      ['fs.search', { query: ref.name, path: 'workspace' }]
+      ['fs.list', { path: 'artifacts' }],
+      ['fs.list', { path: 'outputs' }],
+      ['fs.list', { path: 'files' }],
+      ['fs.search', { query: ref.name, path: 'workspace' }],
+      ['fs.search', { query: ref.name }]
     ] as const) {
       try {
         const raw = await deps.request(method, { ...params })
@@ -460,7 +464,10 @@ export async function resolveMuseArtifactFile(
         names.push(`${ref.name}.txt`, `${ref.name}.md`, `${ref.name}.json`, `${ref.name}.csv`)
       }
       for (const candidateName of names) {
-        for (const prefix of ['workspace/', 'workspace/outputs/', 'workspace/generated/']) {
+        for (const prefix of [
+          'workspace/', 'workspace/outputs/', 'workspace/generated/', 'workspace/artifacts/', 'workspace/files/', 'workspace/documents/',
+          'artifacts/', 'outputs/', 'generated/', 'files/', 'documents/', 'home/'
+        ]) {
           const file = await tryCandidate({ path: `${prefix}${candidateName}` })
           if (file) return file
         }

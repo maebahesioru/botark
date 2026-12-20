@@ -240,7 +240,7 @@ describe('collaboration room failure and stall recovery (#128)', () => {
       return 'online' as const
     })
     const send = vi.fn(async (msg: OutgoingMessage, emit: (m: IncomingMessage) => void) => {
-      emit({ id: 'r1', conversationId: msg.conversationId, accountId: msg.accountId, text: ' recovered ', createdAt: 1 })
+      emit({ id: 'r1', conversationId: msg.conversationId, accountId: msg.accountId, text: 'recovered', createdAt: 1 })
     })
     setupRoom({
       roster: [harkMember('hark-a', 'Alpha'), harkMember('hark-b', 'Beta')],
@@ -251,7 +251,7 @@ describe('collaboration room failure and stall recovery (#128)', () => {
 
     await submitBrief('room-stall', '@Alpha 你们能做什么')
     expect(connect).toHaveBeenCalledExactlyOnceWith('acc_hark-a')
-    expect(useRooms.getState().rooms[0]?.messages.at(-1)).toMatchObject({ author: 'Alpha', text: ' recovered ' })
+    expect(useRooms.getState().rooms[0]?.messages.at(-1)).toMatchObject({ author: 'Alpha', text: 'recovered' })
   })
 
   it('posts a visible notice when the coordinator fails and closes stranded worker tasks', async () => {
