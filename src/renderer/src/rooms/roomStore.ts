@@ -1198,7 +1198,11 @@ export async function submitBrief(
           turnMs: timeouts?.turnMs ?? ROOM_TURN_TIMEOUT_MS
         })
         pendingTurns.set(pendingKey, pending)
-        reply = await pending
+        try {
+          reply = await pending
+        } finally {
+          if (pendingTurns.get(pendingKey) === pending) pendingTurns.delete(pendingKey)
+        }
       } catch (error) {
         signal.throwIfAborted()
         if (isSupersededTurnError(error)) {

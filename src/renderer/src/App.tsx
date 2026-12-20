@@ -232,7 +232,9 @@ export default function App() {
     // Keep room member/message author labels in sync with current bot names.
     syncRoomMemberNames()
     const unsubscribe = useBotStore.subscribe(() => syncRoomMemberNames())
-    const timer = window.setTimeout(() => {
+    let cancelled = false
+    const onHydrated = (): void => {
+      if (cancelled) return
       syncRoomMemberNames()
       // Reconnect persisted Today accounts after a restart so their polling loop resumes.
       const state = useBotStore.getState()
@@ -244,8 +246,22 @@ export default function App() {
         }
       }
       resumePendingRoomRuns()
-    }, 1200)
-    return () => { unsubscribe(); window.clearTimeout(timer) }
+    }
+    const persist = (useRooms as unknown as { persist?: { hasHydrated?: () => boolean; onFinishHydration?: (cb: () => void) => () => void } }).persist
+    let unsubHydrate: (() => void) | undefined
+    if (!persist?.hasHydrated || persist.hasHydrated()) {
+      const timer = window.setTimeout(onHydrated, 0)
+      unsubHydrate = () => window.clearTimeout(timer)
+    } else {
+      unsubHydrate = persist.onFinishHydration?.(onHydrated)
+      // Fallback in case hydration finished before the listener attached.
+      const check = window.setInterval(() => {
+        if (persist.hasHydrated?.()) { window.clearInterval(check); onHydrated() }
+      }, 200)
+      const prevUnsub = unsubHydrate
+      unsubHydrate = () => { prevUnsub?.(); window.clearInterval(check) }
+    }
+    return () => { cancelled = true; unsubscribe(); unsubHydrate?.() }
   }, [])
   useEffect(() => {
     // Start enabled global MCP servers on launch so the "running" state survives a restart.
