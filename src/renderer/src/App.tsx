@@ -239,7 +239,6 @@ export default function App() {
       // Reconnect persisted Today accounts after a restart so their polling loop resumes.
       const state = useBotStore.getState()
       for (const bot of state.bots) {
-        if (bot.platformId !== 'today') continue
         for (const accountId of bot.accountIds) {
           const account = state.accounts[accountId]
           if (account && (account.status === 'offline' || account.status === 'error')) void state.connectAccount(accountId)
