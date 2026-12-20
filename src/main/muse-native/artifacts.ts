@@ -315,8 +315,18 @@ function inlineFileFromRead(raw: unknown, fallbackPath: string, download: boolea
   if (download && (root['truncated'] === true || root['partial'] === true)) {
     throw new Error('Muse did not return the complete file')
   }
-  const b64 = strField(root, ['data_base64', 'dataBase64', 'base64'])
-  const text = typeof root['content'] === 'string' ? root['content'] : typeof root['text'] === 'string' ? root['text'] : undefined
+  const layers = [root, asRecord(root['data']), asRecord(root['artifact']), asRecord(root['file']), asRecord(root['result'])].filter(
+    (layer): layer is Record<string, unknown> => Boolean(layer)
+  )
+  let b64: string | undefined
+  let text: string | undefined
+  for (const layer of layers) {
+    b64 ??= strField(layer, ['data_base64', 'dataBase64', 'base64', 'content_base64', 'contentBase64'])
+    if (text === undefined) {
+      const value = layer['content'] ?? layer['text'] ?? layer['markdown'] ?? layer['body']
+      if (typeof value === 'string') text = value
+    }
+  }
   if (b64 === undefined && text === undefined) return undefined
   const mimeType = strField(root, ['mime_type', 'mimeType', 'content_type']) || guessMime(fallbackPath) || 'text/plain'
   const dataBase64 = b64 ?? Buffer.from(text ?? '', 'utf8').toString('base64')
