@@ -109,7 +109,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
           <div className="min-w-0 flex-1">
             {editing ? (
               <InlineEdit
-                value={roomDisplayTitle(room.title)}
+                value={room.title}
                 label={desktopCopy("群聊名称", "Group chat name")}
                 className="h-7 text-[15px] font-semibold"
                 onCommit={(next) => renameRoom(room.id, next)}
@@ -117,7 +117,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
               />
             ) : (
               <p className="truncate text-[15px] leading-5 font-semibold tracking-tight text-ink">
-                {roomDisplayTitle(room.title)}
+                {roomDisplayTitle(room)}
               </p>
             )}
             <p className="mt-0.5 text-[12px] text-ink-muted">{room.members.length}{desktopCopy(" 位成员", " Members")}</p>
