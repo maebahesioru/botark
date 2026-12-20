@@ -18,7 +18,8 @@ export const PLATFORM_SETTINGS_ENTRIES = [
   { id: 'antigravity', tab: 'antigravity-accounts', desc: 'Google Cloud' },
   { id: 'cue', tab: 'cue-accounts', desc: 'Cue native / API' },
   { id: 'ds-bot', tab: 'ds-bot-accounts', desc: 'DSH open-source team' },
-  { id: 'orca', tab: 'orca-accounts', desc: 'Orca CLI bots' }
+  { id: 'orca', tab: 'orca-accounts', desc: 'Orca CLI bots' },
+  { id: 'today', tab: 'today-accounts', desc: 'Today personal agent' }
 ] as const satisfies readonly PlatformSettingsEntry[]
 
 export const PLATFORM_SETTINGS_TABS = PLATFORM_SETTINGS_ENTRIES.map((entry) => entry.tab)

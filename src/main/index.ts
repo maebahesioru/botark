@@ -31,6 +31,8 @@ import { registerDsBotIpc } from './dsbot/dsBotIpc'
 import { registerOrcaIpc, cancelAllOrcaRuns } from './orca/orcaIpc'
 import { cancelAllDsBotRuns } from './dsbot/dsBotClient'
 import { autoStartMobileSyncServer, registerMobileSyncIpc, stopMobileSyncServer } from './mobileSync/mobileSyncIpc'
+import { registerTodayIpc } from './today/todayIpc'
+import { todayCancelLogin } from './today/todayClient'
 import { applyAllStoredProxies } from './muse/accountProxy'
 import { closeAllLocalProxyBridges } from './localProxyBridge'
 import { hardenVaultFilePermissions, registerVaultIpc } from './securityVault'
@@ -276,6 +278,7 @@ app.on('before-quit', (event) => {
   cancelAllDsBotRuns('*')
   cancelAllOrcaRuns('*')
   stopCueAccountWatch('*')
+  todayCancelLogin()
   disposeAllMuseManagers()
   const cleanup = Promise.allSettled([
     stopSlack(),
@@ -313,6 +316,7 @@ app.whenReady().then(async () => {
   registerGeminiWebIpc()
   registerDsBotIpc()
   registerOrcaIpc(() => mainWindow)
+  registerTodayIpc(() => mainWindow)
   registerMobileSyncIpc()
   void autoStartMobileSyncServer()
   registerVaultIpc()

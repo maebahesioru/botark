@@ -188,6 +188,7 @@ export const desktopNotices: Record<string, string> = {
   "使用 Antigravity 登录": "Sign in to Antigravity",
   "使用 ChatGPT Dot 登录": "Sign in to ChatGPT Dot",
   "使用 Cue 登录": "Sign in to Cue",
+  "使用 Today 登录": "Sign in with Today",
   "使用 Grok Bot 登录": "Sign in to Grok Bot",
   "使用 Hark 登录": "Sign in to Hark",
   "使用 Muse 登录": "Sign in to Muse",

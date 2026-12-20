@@ -37,7 +37,8 @@ const LOGIN_CTA_LABEL: Record<PlatformId, string> = {
   antigravity: 'Sign in with Antigravity',
   cue: 'Sign in with Cue',
   'ds-bot': 'Configure DS Bot connection',
-  orca: 'Configure Orca connection'
+  orca: 'Configure Orca connection',
+  today: 'Sign in with Today'
 }
 
 // Raw English keys translated at render time (ui/Status.tsx's STATUS_LABEL freezes the startup locale).
@@ -98,6 +99,9 @@ export function AccountList({ bot, accounts }: AccountListProps) {
         return
       case 'orca':
         useBotStore.getState().setSettingsOpen(true, 'orca-accounts')
+        return
+      case 'today':
+        useBotStore.getState().setSettingsOpen(true, 'today-accounts')
         return
     }
   }

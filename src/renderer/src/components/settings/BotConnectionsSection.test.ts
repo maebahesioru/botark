@@ -384,6 +384,7 @@ describe('BotConnectionsSection', () => {
     expect(html).toContain('ChatGPT Dot')
     expect(html).toContain('Grok Bot')
     expect(html).toContain('Orca')
+    expect(html).toContain('Today')
     expect(html).toContain(l('All bots'))
   })
 
@@ -394,6 +395,15 @@ describe('BotConnectionsSection', () => {
     expect(html).toContain(l('Add Gemini account'))
     expect(html).toContain('Meta Muse')
     expect(html).toContain(l('New bot'))
+  })
+
+  it('renders the Today accounts panel when deep-linked to today-accounts', () => {
+    useBotStore.setState({ bots: [], groups: [{ id: 'g-work', name: 'Workspace' }], accounts: {} })
+    const html = renderToStaticMarkup(createElement(BotConnectionsSection, sectionProps('today-accounts', {})))
+    expect(html).toContain(l('Bot Connections'))
+    expect(html).toContain('Today bot management')
+    expect(html).toContain('Import Today credential')
+    expect(html).toContain('Add Today bot')
   })
 })
 

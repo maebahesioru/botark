@@ -152,6 +152,7 @@ export interface BotHubState {
     | 'cue-accounts'
     | 'ds-bot-accounts'
     | 'orca-accounts'
+    | 'today-accounts'
     | 'mcp-hub'
     | 'dispatch-mcp'
     | 'mobile-sync'
@@ -211,6 +212,7 @@ export interface BotHubState {
       | 'cue-accounts'
       | 'ds-bot-accounts'
       | 'orca-accounts'
+      | 'today-accounts'
       | 'mcp-hub'
       | 'dispatch-mcp'
       | 'mobile-sync'
@@ -645,7 +647,8 @@ export const useBotStore = create<BotHubState>()(
               : platformId === 'gemini-web' ? bridge?.geminiWeb
               : platformId === 'cue' ? bridge?.cue
               : platformId === 'ds-bot' ? bridge?.dsBot
-              : platformId === 'orca' ? bridge?.orca : undefined
+              : platformId === 'orca' ? bridge?.orca
+              : platformId === 'today' ? bridge?.today : undefined
             await platformBridge?.clearAuth?.(accountId)
           } finally {
             if (platformId === 'grok') (adapter as { clearAuth?: (id: string) => void })?.clearAuth?.(accountId)
@@ -953,7 +956,7 @@ export const useBotStore = create<BotHubState>()(
     const key = JSON.stringify([botId, messageId])
     const attempt = attempts.begin(key)
     if (!attempt) return
-    const abortController = bot.platformId === 'orca' ? new AbortController() : undefined
+    const abortController = bot.platformId === 'orca' || bot.platformId === 'today' ? new AbortController() : undefined
     if (abortController) {
       let controllers = orcaDeliveryAborts.get(botId)
       if (!controllers) {
@@ -1009,8 +1012,16 @@ export const useBotStore = create<BotHubState>()(
       if (!current || current.delivery === 'sent') return
       if (error instanceof SendTimeoutError) {
         updateMessage(botId, messageId, { delivery: 'no-reply', error: SEND_STILL_PENDING_TEXT })
-      } else if (abortController?.signal.aborted && error instanceof DOMException && error.name === 'AbortError') {
-        updateMessage(botId, messageId, deliveryAfterError(accepted, 'other', '已停止 Orca 运行'))
+      } else if (
+        abortController?.signal.aborted &&
+        ((error instanceof DOMException && error.name === 'AbortError') ||
+          (error instanceof Error && error.name === 'AbortError'))
+      ) {
+        updateMessage(
+          botId,
+          messageId,
+          deliveryAfterError(accepted, 'other', bot.platformId === 'today' ? t('Today run stopped') : '已停止 Orca 运行')
+        )
       } else if (error instanceof AdapterError && error.code === 'no-reply') {
         updateMessage(botId, messageId, deliveryAfterError(accepted, 'no-reply', error.message || NO_REPLY_TEXT))
       } else if (late && !accepted) {
@@ -1857,7 +1868,7 @@ export const useBotStore = create<BotHubState>()(
       const selection = sessionSelections.get(botId)
       get().finishReply(botId)
       setChatActionError(botId)
-      if (bot.platformId === 'orca') {
+      if (bot.platformId === 'orca' || bot.platformId === 'today') {
         const controllers = orcaDeliveryAborts.get(botId)
         if (controllers) {
           orcaDeliveryAborts.delete(botId)
@@ -3499,6 +3510,7 @@ export const useBotStore = create<BotHubState>()(
         await bridge?.hermes?.clearAuth?.('*').catch(() => undefined)
         await bridge?.dsBot?.clearAuth?.('*').catch(() => undefined)
         await bridge?.orca?.clearAuth?.('*').catch(() => undefined)
+        await bridge?.today?.clearAuth?.('*').catch(() => undefined)
         await bridge?.muse?.clearProxyPool?.().catch(() => undefined)
         await bridge?.vault?.clearAll?.().catch(() => undefined)
         try {

@@ -5,6 +5,7 @@ import { DsBotAccountsSettingsPanel } from '@/components/dsbot/DsBotAccountsSett
 import { GeminiAccountsSettingsPanel } from '@/components/gemini/GeminiAccountsSettingsPanel'
 import { HermesAccountsSettingsPanel } from '@/components/hermes/HermesAccountsSettingsPanel'
 import { OrcaAccountsSettingsPanel } from '@/components/orca/OrcaAccountsSettingsPanel'
+import { TodayAccountsSettingsPanel } from '@/components/today/TodayAccountsSettingsPanel'
 import { BotAvatar } from '@/components/ui/Avatar'
 import { Button } from '@/components/ui/Button'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/Menu'
@@ -504,6 +505,7 @@ export function BotConnectionsSection({
       {tab === 'hermes-accounts' && <HermesAccountsSettingsPanel />}
       {tab === 'ds-bot-accounts' && <DsBotAccountsSettingsPanel />}
       {tab === 'orca-accounts' && <OrcaAccountsSettingsPanel />}
+      {tab === 'today-accounts' && <TodayAccountsSettingsPanel />}
     </div>
   )
 }

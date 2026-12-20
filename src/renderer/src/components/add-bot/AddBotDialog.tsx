@@ -933,6 +933,25 @@ export function LoginWaiting({
     }
   }
 
+  const quickImportTodayCredential = async () => {
+    if (!accountId || !window.electron?.today?.importCredentials || busy) return
+    setBusy(true)
+    setErr('')
+    try {
+      const status = await window.electron.today.importCredentials({ accountId })
+      if (!status?.signedIn) {
+        setErr(t(status?.detail || 'No Today credential found (sign in to the Today desktop app first)'))
+        return
+      }
+      onImported?.()
+      await window.electron.today.cancelLogin?.(accountId).catch(() => undefined)
+    } catch (e) {
+      setErr(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const quickImportGeminiWebRaw = async () => {
     if (!accountId || !rawInput.trim() || busy) return
     setBusy(true)
@@ -1010,6 +1029,12 @@ export function LoginWaiting({
           <Button variant="secondary" disabled={busy} onClick={() => void openPlatformInSystemBrowser()}>
             <ExternalLink className="size-3.5" />
             {t('Open in system browser')}
+          </Button>
+        )}
+
+        {platformId === 'today' && accountId && (
+          <Button variant="secondary" disabled={busy} onClick={() => void quickImportTodayCredential()}>
+            {desktopCopy('导入 Today 凭据', 'Import Today credential')}
           </Button>
         )}
 

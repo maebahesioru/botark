@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { Pencil, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { PaneHeader } from '@/components/layout/PaneHeader'
+import { TodayQuotaSection, TodayIdeasSection, TodayConnectorsSection, TodayTasksSection, TodayAutomationsSection, TodayMemoriesSection } from '@/components/today/TodayInfoSections'
 import { ApprovalsSection } from '@/components/muse/ApprovalsSection'
 import { AgentDiagnosticSection } from '@/components/muse/AgentDiagnosticSection'
 import { ComputerSection } from '@/components/muse/ComputerSection'
@@ -348,6 +349,16 @@ function OpenInfoPanel({
                     onClick={() => useBotStore.getState().selectBot(coordinationRoomId)}>{desktopCopy("打开调度对话", "Open coordination chat")}</button>
                 )}
               </Section>
+              {bot.platformId === 'today' && bot.activeAccountId && (
+                <>
+                  <TodayQuotaSection accountId={bot.activeAccountId} />
+                  <TodayIdeasSection accountId={bot.activeAccountId} />
+                  <TodayConnectorsSection accountId={bot.activeAccountId} />
+                  <TodayTasksSection accountId={bot.activeAccountId} />
+                  <TodayAutomationsSection accountId={bot.activeAccountId} />
+                  <TodayMemoriesSection accountId={bot.activeAccountId} />
+                </>
+              )}
               {bot.platformId === 'meta-muse' && bot.activeAccountId && (
                 <>
                   <QuotaSection accountId={bot.activeAccountId} />

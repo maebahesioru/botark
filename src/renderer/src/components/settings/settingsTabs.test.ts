@@ -8,7 +8,7 @@ import {
 
 describe('settings tab routing', () => {
   it('maps every platform account tab into the Bot Connections sub-page', () => {
-    expect(PLATFORM_SETTINGS_ENTRIES).toHaveLength(11)
+    expect(PLATFORM_SETTINGS_ENTRIES).toHaveLength(12)
     for (const entry of PLATFORM_SETTINGS_ENTRIES) {
       expect(isPlatformSettingsTab(entry.tab)).toBe(true)
       expect(isBotConnectionsTab(entry.tab)).toBe(true)

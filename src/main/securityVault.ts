@@ -54,6 +54,7 @@ const AUDITED_STORES: ReadonlyArray<{ id: string; label: string; fileName: strin
   { id: 'dot-tokens', label: 'Dot OAuth 凭据保险箱', fileName: 'dot-accounts.json' },
   { id: 'cue-tokens', label: 'Cue 会话凭据保险箱', fileName: 'cue-tokens.json' },
   { id: 'hermes-accounts', label: 'Hermes 网关密钥保险箱', fileName: 'hermes-accounts.json' },
+  { id: 'today-accounts', label: 'Today 凭据保险箱', fileName: 'today-accounts.json' },
   { id: 'dsbot-accounts', label: 'DS Bot 凭据与密钥保险箱', fileName: 'dsbot-accounts.json' },
   { id: 'mcp-registry', label: 'MCP 服务密钥库', fileName: 'mcp-registry.json' },
   { id: 'mobile-sync', label: 'iOS 配对设备令牌哈希库', fileName: 'mobile-sync-devices.json' },
@@ -61,7 +62,7 @@ const AUDITED_STORES: ReadonlyArray<{ id: string; label: string; fileName: strin
 ]
 
 const PLATFORM_SECURITY_SPECS: Record<
-  'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'gemini-web' | 'orca',
+  'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'gemini-web' | 'orca' | 'today',
   { transportProtocol: string; credentialIsolation: string }
 > = {
   'meta-muse': {
@@ -107,6 +108,10 @@ const PLATFORM_SECURITY_SPECS: Record<
   orca: {
     transportProtocol: '本机 orca CLI（JSON）连接 Orca 运行时 / 配对主机',
     credentialIsolation: 'BotArk 不保存任何凭据；认证由用户本机 Orca 登录态与 CLI 托管'
+  },
+  today: {
+    transportProtocol: 'Today REST /v1/messages（Bearer 令牌 · 主进程代理转发）',
+    credentialIsolation: 'Today 桌面应用签发的 OAuth 凭据经系统钥匙串保险箱加密保存（仅主进程持有）'
   }
 }
 

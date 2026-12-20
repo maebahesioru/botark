@@ -33,8 +33,8 @@ const MAX_MOBILE_VIDEO_BYTES = 8 * 1024 * 1024
  * desktop server strips it back out for clients that have not advertised the
  * `orca-platform-v1` capability (see `stripOrcaFromMobileSnapshot`).
  */
-export function isDesktopOnlyMobilePlatform(platformId: PlatformId): platformId is 'gemini' | 'gemini-web' {
-  return platformId === 'gemini' || platformId === 'gemini-web'
+export function isDesktopOnlyMobilePlatform(platformId: PlatformId): platformId is 'gemini' | 'gemini-web' | 'today' {
+  return platformId === 'gemini' || platformId === 'gemini-web' || platformId === 'today'
 }
 
 const resolvedMediaCache = new Map<string, MuseMediaPartView>()

@@ -23,6 +23,7 @@ export type PlatformId =
   | 'gemini'
   | 'gemini-web'
   | 'orca'
+  | 'today'
 
 /** Connection state of a single platform account. */
 export type ConnectionStatus = 'online' | 'busy' | 'attention' | 'offline' | 'error'

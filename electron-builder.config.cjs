@@ -62,6 +62,10 @@ module.exports = {
     {
       name: 'Cue Desktop OAuth Callback',
       schemes: ['cuedev']
+    },
+    {
+      name: 'Today Connector OAuth Callback',
+      schemes: ['today-connector']
     }
   ],
   mac: {

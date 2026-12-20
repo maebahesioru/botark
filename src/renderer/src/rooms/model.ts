@@ -362,7 +362,7 @@ export function refusesRoomFrame(platform: PlatformId): boolean {
  * conversation, so Orca stays 1-1 only in this slice.
  */
 export function supportsCollabRooms(platform: PlatformId): boolean {
-  return platform !== 'orca'
+  return platform !== 'orca' && platform !== 'today'
 }
 
 export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomMessage): string {
