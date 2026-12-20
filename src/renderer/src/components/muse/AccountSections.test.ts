@@ -21,6 +21,7 @@ import { usePrefsStore } from '@/store/prefsStore'
 import type { BotAccount } from '@/types'
 import { ApprovalsSection } from './ApprovalsSection'
 import { GoalsSection } from './GoalsSection'
+import { clearIdeaCardsCache, IdeaCardsSection } from './IdeaCardsSection'
 import { ProxySection, validateProxyDraft } from './ProxySection'
 import { SchedulesSection } from './SchedulesSection'
 import { SessionsSection } from './SessionsSection'
@@ -287,6 +288,7 @@ describe('Muse info sections account isolation and status-flip dedup', () => {
   let root: Root
 
   beforeEach(() => {
+    clearIdeaCardsCache()
     usePrefsStore.setState({ locale: 'en' })
     useBotStore.setState({
       accounts: { acc_a: makeAccount('acc_a'), acc_b: makeAccount('acc_b') },
@@ -673,5 +675,240 @@ describe('Muse info sections account isolation and status-flip dedup', () => {
     } finally {
       getSpy.mockRestore()
     }
+  })
+
+  it('IdeaCardsSection shows loading, unavailable, and error states', async () => {
+    const pending = deferred<unknown>()
+    const rpc = vi.fn(async (req: { accountId: string; method: string }) => {
+      if (req.method === 'api.idea-cards.list') return pending.promise
+      return {}
+    })
+    Object.assign(window, { electron: { muse: { rpc } } })
+
+    await act(async () => {
+      root.render(createElement(IdeaCardsSection, { accountId: 'acc_a' }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).toContain('Loading advice…')
+
+    await act(async () => {
+      pending.resolve({ cards: [{ id: 'c1', title: 'Plan my week', subtitle: 'Organize tasks' }] })
+      await pending.promise
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).toContain('Plan my week')
+    expect(container.textContent).toContain('Organize tasks')
+    expect(container.textContent).not.toContain('Loading advice…')
+
+    // Incompatible API errors render the unavailable copy instead of “No advice yet”.
+    clearIdeaCardsCache()
+    rpc.mockImplementation(async () => { throw new Error('unknown_method') })
+    await act(async () => {
+      root.render(createElement(IdeaCardsSection, { accountId: 'acc_b' }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).toContain('Advice isn’t available here.')
+    expect(container.textContent).not.toContain('No advice yet')
+
+    // Non-incompatible errors surface the message and hide empty-state copy.
+    clearIdeaCardsCache()
+    rpc.mockImplementation(async () => { throw new Error('network exploded') })
+    await act(async () => {
+      root.render(createElement(IdeaCardsSection, { accountId: 'acc_a' }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).toContain('network exploded')
+    expect(container.textContent).not.toContain('No advice yet')
+  })
+
+  it('IdeaCardsSection reports unavailable without the Muse bridge', async () => {
+    Object.assign(window, { electron: {} })
+    await act(async () => {
+      root.render(createElement(IdeaCardsSection, { accountId: 'acc_a' }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).toContain('Advice isn’t available here.')
+    expect(container.textContent).not.toContain('No advice yet')
+  })
+
+  it('IdeaCardsSection dedups status flips, caches per account across remounts, and refreshes manually or on reconnect', async () => {
+    const rpc = vi.fn(async (req: { accountId: string; method: string }) => {
+      if (req.method === 'api.idea-cards.list') {
+        return { cards: [{ id: `card_${req.accountId}`, title: `Card ${req.accountId}` }] }
+      }
+      return {}
+    })
+    const listCalls = () => rpc.mock.calls.filter(([req]) => req.method === 'api.idea-cards.list').length
+    Object.assign(window, { electron: { muse: { rpc } } })
+
+    await act(async () => {
+      root.render(createElement(IdeaCardsSection, { accountId: 'acc_a' }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).toContain('Card acc_a')
+    expect(listCalls()).toBe(1)
+
+    await act(async () => {
+      useBotStore.setState((s) => ({ accounts: { ...s.accounts, acc_a: makeAccount('acc_a', 'busy') } }))
+    })
+    await act(async () => {
+      useBotStore.setState((s) => ({ accounts: { ...s.accounts, acc_a: makeAccount('acc_a', 'attention') } }))
+    })
+    expect(listCalls()).toBe(1)
+
+    // Remount within TTL reuses the per-account cache.
+    await act(async () => { root.render(null) })
+    await act(async () => {
+      root.render(createElement(IdeaCardsSection, { accountId: 'acc_a' }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).toContain('Card acc_a')
+    expect(listCalls()).toBe(1)
+
+    // Manual refresh bypasses the cache.
+    await clickNode(findByAriaLabel(container, 'Refresh')!)
+    expect(listCalls()).toBe(2)
+
+    // Reconnecting after offline refreshes immediately.
+    await act(async () => {
+      useBotStore.setState((s) => ({ accounts: { ...s.accounts, acc_a: makeAccount('acc_a', 'offline') } }))
+    })
+    await act(async () => {
+      useBotStore.setState((s) => ({ accounts: { ...s.accounts, acc_a: makeAccount('acc_a', 'online') } }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(listCalls()).toBe(3)
+  })
+
+  it('IdeaCardsSection drops late list responses and clears previous cards on account switch', async () => {
+    const slowA = deferred<unknown>()
+    const rpc = vi.fn(async (req: { accountId: string; method: string }) => {
+      if (req.method === 'api.idea-cards.list') {
+        if (req.accountId === 'acc_a') return slowA.promise
+        return { cards: [{ id: 'b1', title: 'Account B card' }] }
+      }
+      return {}
+    })
+    Object.assign(window, { electron: { muse: { rpc } } })
+
+    await act(async () => {
+      root.render(createElement(IdeaCardsSection, { accountId: 'acc_a' }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).toContain('Loading advice…')
+
+    await act(async () => {
+      root.render(createElement(IdeaCardsSection, { accountId: 'acc_b' }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).toContain('Account B card')
+    expect(container.textContent).not.toContain('Loading advice…')
+
+    await act(async () => {
+      slowA.resolve({ cards: [{ id: 'a1', title: 'Stale account A card' }] })
+      await slowA.promise
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).not.toContain('Stale account A card')
+    expect(container.textContent).toContain('Account B card')
+  })
+
+  it('IdeaCardsSection does not leak an in-flight execution or feedback across accounts', async () => {
+    const pendingExecA = deferred<unknown>()
+    const rpc = vi.fn(async (req: { accountId: string; method: string; params: Record<string, unknown> }) => {
+      if (req.method === 'api.idea-cards.list') {
+        return { cards: [{ id: `card_${req.accountId}`, title: `Card ${req.accountId}` }] }
+      }
+      if (req.method === 'api.idea-cards.execute') {
+        if (req.accountId === 'acc_a') return pendingExecA.promise
+        return { success: true }
+      }
+      return {}
+    })
+    Object.assign(window, { electron: { muse: { rpc } } })
+
+    await act(async () => {
+      root.render(createElement(IdeaCardsSection, { accountId: 'acc_a' }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).toContain('Card acc_a')
+    await clickNode(findButton(container, 'Run')!)
+    const executions = () => rpc.mock.calls.filter(([req]) => req.method === 'api.idea-cards.execute')
+    expect(executions()).toHaveLength(1)
+    expect(executions()[0]![0].accountId).toBe('acc_a')
+    expect(container.textContent).toContain('Running…')
+
+    // Switch to B while A's execution is still pending: A's cards/busy/feedback must vanish.
+    await act(async () => {
+      root.render(createElement(IdeaCardsSection, { accountId: 'acc_b' }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).toContain('Card acc_b')
+    expect(container.textContent).not.toContain('Card acc_a')
+    expect(container.textContent).not.toContain('Running…')
+
+    await act(async () => {
+      pendingExecA.resolve({ success: true })
+      await pendingExecA.promise
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).not.toContain('Suggestion started')
+
+    // Running B's card executes against B's account id.
+    await clickNode(findButton(container, 'Run')!)
+    expect(executions()).toHaveLength(2)
+    expect(executions()[1]![0]).toMatchObject({ accountId: 'acc_b', params: { ideaCardId: 'card_acc_b' } })
+    expect(container.textContent).toContain('Suggestion started')
+  })
+
+  it('IdeaCardsSection disables all Run buttons while busy and handles success and HTTP 200 failure envelopes', async () => {
+    const pendingExec = deferred<unknown>()
+    let executeImpl: (req: { accountId: string; method: string; params: Record<string, unknown> }) => Promise<unknown> =
+      () => pendingExec.promise
+    const rpc = vi.fn(async (req: { accountId: string; method: string; params: Record<string, unknown> }) => {
+      if (req.method === 'api.idea-cards.list') {
+        return { cards: [{ id: 'c1', title: 'First card' }, { id: 'c2', title: 'Second card' }] }
+      }
+      if (req.method === 'api.idea-cards.execute') return executeImpl(req)
+      return {}
+    })
+    const listCalls = () => rpc.mock.calls.filter(([req]) => req.method === 'api.idea-cards.list').length
+    Object.assign(window, { electron: { muse: { rpc } } })
+
+    await act(async () => {
+      root.render(createElement(IdeaCardsSection, { accountId: 'acc_a' }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(listCalls()).toBe(1)
+    const runButtons = () => allNodes(container).filter(
+      (n) => n.nodeName === 'BUTTON' && (n.textContent === 'Run' || n.textContent === 'Running…')
+    )
+    expect(runButtons()).toHaveLength(2)
+
+    await clickNode(runButtons()[0]!)
+    expect(container.textContent).toContain('Running…')
+    expect(runButtons().every((b) => b.disabled)).toBe(true)
+    expect(rpc.mock.calls.filter(([req]) => req.method === 'api.idea-cards.execute')).toHaveLength(1)
+    runButtons()[1]!.click()
+    expect(rpc.mock.calls.filter(([req]) => req.method === 'api.idea-cards.execute')).toHaveLength(1)
+
+    await act(async () => {
+      pendingExec.resolve({ success: true })
+      await pendingExec.promise
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).toContain('Suggestion started')
+    expect(runButtons().every((b) => !b.disabled)).toBe(true)
+    expect(listCalls()).toBe(2)
+
+    executeImpl = async (req) => {
+      expect(req.params.ideaCardId).toBe('c1')
+      return { success: false, error: 'Quota exceeded' }
+    }
+    await clickNode(runButtons()[0]!)
+    expect(container.textContent).toContain('Quota exceeded')
+    expect(container.textContent).not.toContain('Suggestion started')
+    expect(listCalls()).toBe(2)
+    expect(container.textContent).not.toContain('Running…')
   })
 })

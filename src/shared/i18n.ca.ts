@@ -2580,5 +2580,12 @@ export const CA: Record<string, string> = {
   "Category: {category} · Target: {target} ({account})": "Categoria: {category} · Destinació: {target} ({account})",
   "Category: {category} · Target: {target}": "Categoria: {category} · Destinació: {target}",
   "MCP · {token}": "MCP · {token}",
-  "External AI · MCP": "IA externa · MCP"
+  "External AI · MCP": "IA externa · MCP",
+  "No advice yet": "Encara no hi ha consells",
+  "Loading advice…": "Carregant consells…",
+  "Advice isn’t available here.": "Els consells no estan disponibles aquí.",
+  "Suggestion started": "Suggeriment iniciat",
+  "Muse rejected this suggestion.": "Muse ha rebutjat aquest suggeriment.",
+  "Couldn’t load advice.": "No s’han pogut carregar els consells.",
+  "Couldn’t run this suggestion.": "No s’ha pogut executar aquest suggeriment."
 }
