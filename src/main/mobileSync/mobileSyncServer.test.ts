@@ -13,6 +13,7 @@ import {
   type MobileRoomSendCommand,
   type MobileSendCommand,
   type MobileSendResult,
+  type MobileSyncStateView,
   type MobileWorkspaceSnapshot
 } from '@shared/mobileSync'
 import {
@@ -412,6 +413,146 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
       healthy?.terminate()
       stale?.terminate()
       await server.stop()
+    }
+  })
+
+  it('keeps the socket open through 5 missed pongs and resets the miss counter on any inbound message or pong', async () => {
+    const tick = heartbeatTicker()
+    const server = new MobileSyncServer({ defaultPort: 0 })
+    const sockets: WebSocket[] = []
+    try {
+      const { base, deviceToken } = await pairTestDevice(server)
+      const ws = new WebSocket(`${base.replace('http:', 'ws:')}/api/mobile/v1/ws?token=${deviceToken}`, { autoPong: false })
+      sockets.push(ws)
+      const pings: string[] = []
+      let replyPong = false
+      ws.on('ping', (payload) => {
+        pings.push(String(payload))
+        if (replyPong) ws.pong(payload)
+      })
+      await once(ws, 'message')
+      expect(server.getState().devices[0]?.connected).toBe(true)
+
+      // First ping starts the grace window; the next 5 unanswered intervals are tolerated (~90s total).
+      await tick(6)
+      expect(pings).toHaveLength(6)
+      expect(pings.every((p) => p === 'botark')).toBe(true)
+      expect(ws.readyState).toBe(WebSocket.OPEN)
+      expect(server.getState().devices[0]?.connected).toBe(true)
+
+      // An app-level message proves liveness and resets the miss counter (confirmed by the server's pong reply).
+      const appPong = once(ws, 'message')
+      ws.send(JSON.stringify({ type: 'ping' }))
+      expect(JSON.parse(String((await appPong)[0]))).toMatchObject({ type: 'pong' })
+      await tick(5)
+      expect(pings).toHaveLength(11)
+      expect(ws.readyState).toBe(WebSocket.OPEN)
+      expect(server.getState().devices[0]?.connected).toBe(true)
+
+      // Answering with a pong on the 5th missed interval also resets the counter indefinitely.
+      replyPong = true
+      await tick(12)
+      expect(pings).toHaveLength(23)
+      expect(ws.readyState).toBe(WebSocket.OPEN)
+      expect(server.getState().devices[0]?.connected).toBe(true)
+
+      // Once traffic stops again, 5 more missed intervals are still tolerated before the 6th drops it.
+      replyPong = false
+      await tick(6)
+      expect(ws.readyState).toBe(WebSocket.OPEN)
+      const closed = once(ws, 'close')
+      await tick(1)
+      await closed
+      expect(server.getState().devices[0]?.connected).toBe(false)
+    } finally {
+      for (const ws of sockets) ws.terminate()
+      await server.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('terminates a silent half-open socket on the 6th consecutive missed interval and cleans up device state', async () => {
+    const tick = heartbeatTicker()
+    const states: MobileSyncStateView[] = []
+    const server = new MobileSyncServer({ defaultPort: 0, onStateChange: (state) => states.push(state) })
+    let ws: WebSocket | undefined
+    try {
+      const { base, deviceToken, deviceId } = await pairTestDevice(server)
+      ws = new WebSocket(`${base.replace('http:', 'ws:')}/api/mobile/v1/ws?token=${deviceToken}`, { autoPong: false })
+      const pingSpy = vi.fn()
+      ws.on('ping', pingSpy)
+      await once(ws, 'message')
+      expect(server.getState().devices.find((d) => d.deviceId === deviceId)?.connected).toBe(true)
+
+      await tick(6)
+      expect(pingSpy).toHaveBeenCalledTimes(6)
+      expect(ws.readyState).toBe(WebSocket.OPEN)
+      expect(server.getState().devices.find((d) => d.deviceId === deviceId)?.connected).toBe(true)
+
+      const closed = once(ws, 'close')
+      await tick(1)
+      await closed
+      expect(ws.readyState).toBe(WebSocket.CLOSED)
+      expect(server.getState().devices.find((d) => d.deviceId === deviceId)?.connected).toBe(false)
+      expect(states.at(-1)?.devices.find((d) => d.deviceId === deviceId)?.connected).toBe(false)
+
+      await tick(10)
+      expect(pingSpy).toHaveBeenCalledTimes(6)
+    } finally {
+      ws?.terminate()
+      await server.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops pinging closed sockets and clears the heartbeat timer on stop', async () => {
+    const tick = heartbeatTicker()
+    const onStateChange = vi.fn()
+    const server = new MobileSyncServer({ defaultPort: 0, onStateChange })
+    const sockets: WebSocket[] = []
+    try {
+      const { base, deviceToken } = await pairTestDevice(server)
+      expect(vi.getTimerCount()).toBe(1)
+      const url = `${base.replace('http:', 'ws:')}/api/mobile/v1/ws?token=${deviceToken}`
+
+      const first = new WebSocket(url)
+      sockets.push(first)
+      const firstPing = vi.fn()
+      first.on('ping', firstPing)
+      await once(first, 'message')
+      const disconnected = new Promise<void>((resolve) => {
+        const check = (state: MobileSyncStateView) => {
+          if (state.devices[0]?.connected === false) resolve()
+        }
+        onStateChange.mockImplementation(check)
+      })
+      const firstClosed = once(first, 'close')
+      first.close()
+      await Promise.all([firstClosed, disconnected])
+      await tick(2)
+      expect(firstPing).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(1)
+
+      const second = new WebSocket(url, { autoPong: false })
+      sockets.push(second)
+      const secondPing = vi.fn()
+      second.on('ping', secondPing)
+      await once(second, 'message')
+      await tick(1)
+      expect(secondPing).toHaveBeenCalledTimes(1)
+
+      const secondClosed = once(second, 'close')
+      await server.stop()
+      await secondClosed
+      expect(vi.getTimerCount()).toBe(0)
+      const stateEmissionsAfterStop = onStateChange.mock.calls.length
+      await tick(10)
+      expect(secondPing).toHaveBeenCalledTimes(1)
+      expect(onStateChange).toHaveBeenCalledTimes(stateEmissionsAfterStop)
+    } finally {
+      for (const ws of sockets) ws.terminate()
+      await server.stop()
+      vi.useRealTimers()
     }
   })
 
@@ -1002,6 +1143,17 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
     }
   })
 })
+
+function heartbeatTicker(intervalMs = 15_000): (intervals?: number) => Promise<void> {
+  const realSetTimeout = setTimeout
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+  return async (intervals = 1) => {
+    for (let i = 0; i < intervals; i++) {
+      await vi.advanceTimersByTimeAsync(intervalMs)
+      await new Promise<void>((resolve) => realSetTimeout(resolve, 5))
+    }
+  }
+}
 
 async function pairTestDevice(
   server: MobileSyncServer,
