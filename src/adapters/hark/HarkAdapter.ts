@@ -334,20 +334,51 @@ export class HarkAdapter implements PlatformAdapter {
         // pollReply can miss a fast reply (e.g. room turns with a synthetic conversationId);
         // fall back to the conversation snapshot and pick up any new assistant message.
         try {
-          const snap = (await invokeHarkRpc({
-            accountId: message.accountId,
-            op: 'conversationSnapshot',
-            conversationId
-          })) as { messages?: Array<{ id: string; role?: string; content?: string; createdAt?: number }> } | null
+          const snap = (await invokeHarkRpc(
+            {
+              accountId: message.accountId,
+              op: 'conversationSnapshot',
+              conversationId
+            },
+            message.signal
+          )) as {
+            messages?: Array<{
+              id: string
+              role?: string
+              content?: string
+              createdAt?: number
+              isStreaming?: boolean
+              jobStatus?: string
+              media?: import('../types').MuseMediaPart[]
+              toolCalls?: import('../types').MuseToolCall[]
+              richWidgets?: import('../types').MuseRichWidget[]
+            }>
+          } | null
+          message.signal?.throwIfAborted()
           const fresh = (snap?.messages ?? []).filter(
-            (m) => !afterIds.includes(m.id) && /assistant|bot|hark/i.test(m.role ?? '') && Boolean(m.content?.trim())
+            (m) =>
+              !afterIds.includes(m.id) &&
+              /assistant|bot|hark/i.test(m.role ?? '') &&
+              !m.isStreaming &&
+              !/^(running|streaming|queued|pending)$/i.test(m.jobStatus ?? '') &&
+              Boolean(m.content?.trim() || m.media?.length || m.toolCalls?.length || m.richWidgets?.length)
           )
           const last = fresh[fresh.length - 1]
-          if (last) reply = { id: last.id, content: last.content ?? '', role: last.role ?? 'assistant' } as NonNullable<typeof reply>
+          if (last) {
+            reply = {
+              id: last.id,
+              content: last.content ?? '',
+              role: last.role ?? 'assistant',
+              media: last.media,
+              tools: last.toolCalls,
+              richWidgets: last.richWidgets
+            } as NonNullable<typeof reply>
+          }
         } catch {
           /* keep the original timeout outcome */
         }
       }
+      message.signal?.throwIfAborted()
       if (reply) {
         this.finishReply({
           id: reply.id.startsWith('hark_') ? reply.id : `hark_${reply.id}`,
