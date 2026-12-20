@@ -202,7 +202,8 @@ const MOBILE_PLATFORM_IDS = new Set<string>([
   'antigravity',
   'cue',
   'ds-bot',
-  'orca'
+  'orca',
+  'today'
 ])
 
 function toMobilePlatformId(platformId: PlatformId): MobilePlatformId | undefined {

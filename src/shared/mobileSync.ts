@@ -10,6 +10,7 @@ export type MobilePlatformId =
   | 'cue'
   | 'ds-bot'
   | 'orca'
+  | 'today'
 export type MobileConnectionStatus = 'online' | 'busy' | 'attention' | 'offline' | 'error'
 
 export const MOBILE_SYNC_CHANNELS = {
