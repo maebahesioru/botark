@@ -937,7 +937,7 @@ export function RoomView({ id }: { id: string }) {
         </div>
       </PaneHeader>
 
-      <TranscriptSearchBar conversationId={id} messages={room.messages} focusMessage={focusRoomMessage} />
+      <TranscriptSearchBar conversationId={id} messages={room.messages.filter((m) => !m.localOnly)} focusMessage={focusRoomMessage} />
       <RoomGoalStrip room={room} />
       {error && (
         <div className="mx-auto mt-2 flex max-w-[780px] flex-wrap items-center gap-2 px-4">
@@ -1009,7 +1009,7 @@ export function RoomView({ id }: { id: string }) {
           <div className="flex flex-col gap-5">
             <RoomTranscript
               members={room.members}
-              messages={liveReply ? [...room.messages, liveReply] : room.messages}
+              messages={liveReply ? [...room.messages.filter((m) => !m.localOnly), liveReply] : room.messages.filter((m) => !m.localOnly)}
               finalId={room.finalId}
               onMentionReply={insertMention}
               onExport={exportMessage}
