@@ -82,6 +82,7 @@ import com.qybaihe.botark.model.SyncedRoomMember
 import com.qybaihe.botark.model.SyncedRoomMessage
 import com.qybaihe.botark.model.SyncedRoomTask
 import com.qybaihe.botark.model.SyncedRoomTaskCounts
+import com.qybaihe.botark.ui.components.renderMarkdown
 import com.qybaihe.botark.ui.components.PlatformBadgePill
 import com.qybaihe.botark.ui.components.PlatformIcon
 import com.qybaihe.botark.ui.components.decodeBase64Image
@@ -1063,7 +1064,7 @@ private fun RoomMessageRow(message: SyncedRoomMessage, members: List<SyncedRoomM
             }
             if (cleanText.isNotEmpty()) {
                 Text(
-                    text = cleanText,
+                    text = remember(cleanText) { renderMarkdown(cleanText) },
                     fontSize = 13.5.sp,
                     lineHeight = 19.sp,
                     fontFamily = ArkSansFamily,

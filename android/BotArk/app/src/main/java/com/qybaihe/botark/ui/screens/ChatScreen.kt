@@ -90,6 +90,7 @@ import com.qybaihe.botark.model.SyncedBot
 import com.qybaihe.botark.model.SyncedMediaPart
 import com.qybaihe.botark.model.SyncedMessage
 import com.qybaihe.botark.model.SyncedToolCall
+import com.qybaihe.botark.ui.components.renderMarkdown
 import com.qybaihe.botark.ui.components.BotAvatar
 import com.qybaihe.botark.ui.components.PlatformBadgePill
 import com.qybaihe.botark.ui.components.PlatformIcon
@@ -679,7 +680,7 @@ private fun MessageBubbleRow(
                     bottomStart = if (message.isUser) 18.dp else 6.dp,
                     bottomEnd = if (message.isUser) 6.dp else 18.dp
                 )
-                val formatted = remember(message.text) { renderInlineBold(message.text) }
+                val formatted = remember(message.text) { renderMarkdown(message.text) }
                 Text(
                     text = formatted,
                     fontSize = 13.8.sp,

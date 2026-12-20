@@ -439,7 +439,7 @@ data class CreateRoomRequest(
         const val MODE_AUTO = "auto"
         const val MODE_MANUAL = "manual"
         const val MIN_MEMBERS = 2
-        const val MAX_MEMBERS = 6
+        const val MAX_MEMBERS = 12
         const val MIN_TURN_LIMIT = 1
         const val MAX_TURN_LIMIT = 24
         const val DEFAULT_TURN_LIMIT = 8
