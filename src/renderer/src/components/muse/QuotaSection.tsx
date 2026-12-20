@@ -29,6 +29,8 @@ function ProgressBar({ value }: { value: number }) {
   )
 }
 
+const QUOTA_REFRESH_WATCHDOG_MS = 30_000
+
 export function QuotaSection({ accountId }: { accountId: string }) {
   useDesktopLocale()
   const [view, setView] = useState<QuotaViewState>({ accountId, snap: null })
@@ -36,12 +38,33 @@ export function QuotaSection({ accountId }: { accountId: string }) {
   const gateRef = useRef<ReturnType<typeof createQuotaRequestGate> | null>(null)
   gateRef.current ??= createQuotaRequestGate()
   const gate = gateRef.current
+  const watchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const status = useBotStore((s) => s.accounts[accountId]?.status)
+
+  const clearWatchdog = useCallback(() => {
+    if (watchdogRef.current !== null) {
+      clearTimeout(watchdogRef.current)
+      watchdogRef.current = null
+    }
+  }, [])
 
   const refresh = useCallback(async () => {
     const muse = getBridge()?.muse
     if (!muse?.refreshQuota) return
     const token = gate.begin()
+    clearWatchdog()
+    watchdogRef.current = setTimeout(() => {
+      if (!gate.isCurrent(token)) return
+      gate.invalidate()
+      setLoadingAccount(null)
+      setView((prev) => {
+        if (prev.accountId !== accountId || prev.snap?.subscription || prev.error) return prev
+        return {
+          ...prev,
+          error: describeMuseQuotaError({ error: 'quota: request timed out', errorCode: 'timeout' })
+        }
+      })
+    }, QUOTA_REFRESH_WATCHDOG_MS)
     setLoadingAccount(accountId)
     setView((prev) => (
       prev.accountId === accountId
@@ -60,12 +83,18 @@ export function QuotaSection({ accountId }: { accountId: string }) {
         error: describeMuseQuotaError(err)
       }))
     } finally {
-      if (gate.isCurrent(token)) setLoadingAccount(null)
+      if (gate.isCurrent(token)) {
+        clearWatchdog()
+        setLoadingAccount(null)
+      }
     }
-  }, [accountId, gate])
+  }, [accountId, gate, clearWatchdog])
+
+  useEffect(() => clearWatchdog, [clearWatchdog])
 
   useEffect(() => {
     gate.invalidate()
+    clearWatchdog()
     setLoadingAccount(null)
     setView({ accountId, snap: null })
     let cancelled = false
@@ -80,21 +109,29 @@ export function QuotaSection({ accountId }: { accountId: string }) {
       }).catch(() => undefined)
     }
     return () => { cancelled = true }
-  }, [accountId, gate])
+  }, [accountId, gate, clearWatchdog])
 
   useEffect(() => {
-    if (isOnlineAccountStatus(status)) void refresh()
-  }, [refresh, status])
+    if (isOnlineAccountStatus(status)) {
+      void refresh()
+    } else {
+      gate.invalidate()
+      clearWatchdog()
+      setLoadingAccount(null)
+    }
+  }, [refresh, status, gate, clearWatchdog])
 
   useEffect(() => {
     const muse = getBridge()?.muse
     if (!muse?.onEvent) return
     return muse.onEvent((event) => {
       if (event.type === 'quota' && event.accountId === accountId) {
+        clearWatchdog()
+        setLoadingAccount(null)
         setView({ accountId, snap: event.snapshot, error: describeMuseQuotaError(event.snapshot) })
       }
     })
-  }, [accountId])
+  }, [accountId, clearWatchdog])
 
   const { snap, error } = resolveQuotaView(view, accountId)
   const loading = loadingAccount === accountId

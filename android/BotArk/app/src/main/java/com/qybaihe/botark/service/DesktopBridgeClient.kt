@@ -3,6 +3,8 @@ package com.qybaihe.botark.service
 import android.os.Build
 import com.qybaihe.botark.model.CreateRoomApiResponse
 import com.qybaihe.botark.model.CreateRoomRequest
+import com.qybaihe.botark.model.DecideDecisionApiResponse
+import com.qybaihe.botark.model.DecideDecisionRequest
 import com.qybaihe.botark.model.DirectHermesCredential
 import com.qybaihe.botark.model.MobileOutboundAttachment
 import com.qybaihe.botark.model.MobileWsEnvelope
@@ -81,8 +83,10 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
          * - `orca-platform-v1`: this build can decode Orca bots/accounts/room members.
          * - `room-create-v1`: this build can create collaboration rooms when the
          *   desktop echoes the capability back.
+         * - `decisions-v1`: this build renders unified Decision Inbox quick replies
+         *   when the desktop echoes `decisions-v1`; older desktops use legacy approvals.
          */
-        const val CAPS_QUERY = "caps=orca-platform-v1,room-create-v1"
+        const val CAPS_QUERY = "caps=orca-platform-v1,room-create-v1,decisions-v1"
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -131,6 +135,17 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
 
     internal fun createRoomUrl(desktop: PairedDesktopInfo): String =
         "http://${desktop.activeHost}:${desktop.port}/api/mobile/v1/rooms"
+
+    internal fun decisionUrl(desktop: PairedDesktopInfo, decisionId: String): String =
+        HttpUrl.Builder()
+            .scheme("http")
+            .host(desktop.activeHost)
+            .port(desktop.port)
+            .addPathSegments("api/mobile/v1/decisions")
+            .addPathSegment(decisionId)
+            .addPathSegment("decide")
+            .build()
+            .toString()
 
     suspend fun pair(
         payload: PairingPayload
@@ -282,6 +297,31 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
             desktop, "approvals", accountId, approvalId,
             failure = "审批提交失败", body = body.toRequestBody(jsonMedia)
         )
+    }
+
+    suspend fun decideDecision(
+        desktop: PairedDesktopInfo,
+        decisionId: String,
+        optionId: String,
+        clientRequestId: String
+    ): DecideDecisionApiResponse = withContext(Dispatchers.IO) {
+        val body = json.encodeToString(DecideDecisionRequest(optionId, clientRequestId))
+            .toRequestBody(jsonMedia)
+        val req = Request.Builder()
+            .url(decisionUrl(desktop, decisionId))
+            .header("Authorization", "Bearer ${desktop.deviceToken}")
+            .post(body)
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (resp.code == 401) throw DesktopBridgeException("设备授权已失效，请重新扫码", unauthorized = true)
+            val payload = runCatching {
+                json.decodeFromString<DecideDecisionApiResponse>(resp.body?.string().orEmpty())
+            }.getOrNull()
+            if (!resp.isSuccessful || payload == null || !payload.ok) {
+                throw DesktopBridgeException(payload?.message ?: "决策提交失败（HTTP ${resp.code}）")
+            }
+            payload
+        }
     }
 
     private suspend fun postCommand(

@@ -16,6 +16,7 @@ import { shortcutLabel } from '@/lib/shortcuts'
 import { RoomAvatarCluster } from '@/rooms/RoomAvatarCluster'
 import { NEW_ROOM_ID } from '@/rooms/roomExport'
 import { useRooms } from '@/rooms/roomStore'
+import { roomDisplayTitle } from '@/rooms/roomTitle'
 import { usePromptStore } from '@/store/promptStore'
 import { useBotStore } from '@/store/botStore'
 import { plural, useT } from '@/lib/i18n'
@@ -108,8 +109,10 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
       const pinned = room.pinned === true
       const admin = Boolean(room.coordinatorId)
       const names = room.members.map((member) => member.name)
+      const displayTitle = roomDisplayTitle(room)
       const searchTerms = [
         room.title,
+        displayTitle,
         ...names,
         ...(pinned ? ['pinned', t('Pinned')] : []),
         ...(admin ? ['admin', t('Admin')] : [])
@@ -118,7 +121,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
       const memberCount = plural(t, names.length, '{n} agent', '{n} agents')
       const row: Row = {
         key: `room:${room.id}`,
-        title: room.title,
+        title: displayTitle,
         subtitle: [memberCount, ...names].join(' · '),
         lead: <RoomAvatarCluster members={room.members.slice(0, 2)} size="xs" />,
         badges: (pinned || admin) && (
@@ -183,7 +186,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
 
       const roomHits = searchRoomMessages(rooms, wanted, MAX_MESSAGE_HITS).map(({ room, message, sender, snippet }) => ({
         key: `room-msg:${room.id}:${message.id}`,
-        title: room.title,
+        title: roomDisplayTitle(room),
         subtitle: <>{highlight(sender, wanted)} · {highlight(snippet, wanted)}</>,
         lead: <RoomAvatarCluster members={room.members.slice(0, 2)} size="xs" />,
         run: () => {

@@ -28,10 +28,12 @@ async function invokeHermesRpc(request: HermesRpcRequest & { requestId?: string 
   const res = (await bridge.rpc(request)) as HermesRpcResponse
   if (!res.ok) {
     if (res.code === 'aborted') throw new DOMException(res.message, 'AbortError')
-    throw new AdapterError(
+    const error = new AdapterError(
       res.status === 401 || res.status === 403 ? 'not-connected' : 'network',
       res.message || `Hermes RPC failed (${res.status})`
     )
+    // Preserve upstream HTTP status and error code (e.g. 409 approval_in_progress) for decision routing.
+    throw Object.assign(error, { status: res.status, upstreamCode: res.code })
   }
   return res.data
 }
@@ -51,6 +53,25 @@ export class HermesAdapter implements PlatformAdapter {
   private readonly listeners = new Set<AdapterListener>()
   private bridgeUnsub: Unsubscribe | null = null
   private readonly pendingAcceptances = new Map<string, () => void>()
+  private readonly approvalFirstSeenAt = new Map<string, number>()
+
+  private stampApproval(accountId: string, approval: MuseApproval): MuseApproval {
+    const key = `${accountId}:${approval.id}`
+    let createdAt = this.approvalFirstSeenAt.get(key)
+    if (createdAt === undefined) {
+      createdAt = Date.now()
+      this.approvalFirstSeenAt.set(key, createdAt)
+    }
+    return Object.assign(approval, { createdAt })
+  }
+
+  private stampApprovals(accountId: string, list: MuseApproval[]): MuseApproval[] {
+    const activeKeys = new Set(list.map((a) => `${accountId}:${a.id}`))
+    for (const key of this.approvalFirstSeenAt.keys()) {
+      if (key.startsWith(`${accountId}:`) && !activeKeys.has(key)) this.approvalFirstSeenAt.delete(key)
+    }
+    return list.map((a) => this.stampApproval(accountId, a))
+  }
 
   constructor() {
     this.bindBridgeEvents()
@@ -87,7 +108,7 @@ export class HermesAdapter implements PlatformAdapter {
     }
 
     if (event.type === 'approvals') {
-      const pending: MuseApproval[] = event.pending.map((a) => ({
+      const pending: MuseApproval[] = this.stampApprovals(event.accountId, event.pending.map((a) => ({
         id: a.id,
         status: a.status,
         title: a.title,
@@ -97,7 +118,7 @@ export class HermesAdapter implements PlatformAdapter {
         decisionOptions: a.decisionOptions,
         reason: a.reason,
         raw: a.raw
-      }))
+      })))
       this.emit({ type: 'approvals', accountId: event.accountId, pending })
       if (pending.length > 0) {
         this.setStatus(event.accountId, 'attention', 'Waiting for command approval')
@@ -353,7 +374,7 @@ export class HermesAdapter implements PlatformAdapter {
 
   async listApprovals(accountId: string): Promise<MuseApproval[]> {
     const res = await invokeHermesRpc({ accountId, op: 'listApprovals' })
-    return Array.isArray(res) ? (res as MuseApproval[]) : []
+    return Array.isArray(res) ? this.stampApprovals(accountId, res as MuseApproval[]) : []
   }
 
   async decideApproval(accountId: string, approvalId: string, decision: ApprovalDecision): Promise<void> {

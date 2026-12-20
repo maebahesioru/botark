@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, Copy, Eye, Power, RefreshCw, RotateCw } from 'lucide-react'
 import {
   DISPATCH_DOT_INSTRUCTION,
@@ -34,17 +34,32 @@ export function DispatchMcpSettingsPanel() {
   const [showToken, setShowToken] = useState(false)
   const [copied, setCopied] = useState<CopyTarget | null>(null)
   const [error, setError] = useState<string>()
+  const mounted = useRef(false)
+
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  // `setAllowlist`, `setConfirmEachTask`, and `stop` return a state view without
+  // `token`; keep the current session's revealed/generated token unless a new one
+  // is issued or the stored token was cleared.
+  const applyState = useCallback((next: DispatchMcpStateView) => {
+    setState((prev) => (next.token || !next.config.hasToken || !prev?.token ? next : { ...next, token: prev.token }))
+  }, [])
 
   const loadState = useCallback(async () => {
     const bridge = getBridge()?.dispatchMcp
     if (!bridge) return
     try {
       const next = await bridge.request({ op: 'getState' })
-      setState(next)
+      if (!mounted.current) return
+      applyState(next)
+      setError(next.runtime.error)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     }
-  }, [])
+  }, [applyState])
 
   const refreshAgents = useCallback(async () => {
     const bridge = getBridge()?.dispatchMcp
@@ -52,11 +67,11 @@ export function DispatchMcpSettingsPanel() {
     setLoadingAgents(true)
     try {
       const next = await bridge.request({ op: 'listAgents' })
-      if (next.agents) setCatalog(next.agents)
+      if (mounted.current && next.agents) setCatalog(next.agents)
     } catch {
       /* cached Grok bots from the workspace store remain selectable */
     } finally {
-      setLoadingAgents(false)
+      if (mounted.current) setLoadingAgents(false)
     }
   }, [])
 
@@ -92,18 +107,19 @@ export function DispatchMcpSettingsPanel() {
 
   const runOp = async (request: DispatchMcpRequest) => {
     const bridge = getBridge()?.dispatchMcp
-    if (!bridge) return
+    if (!bridge || busy) return
     setBusy(true)
     setError(undefined)
     try {
       const next = await bridge.request(request)
-      setState(next)
+      if (!mounted.current) return
+      applyState(next)
       if (next.runtime.error) setError(next.runtime.error)
       if (next.token) setShowToken(true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
 
@@ -118,8 +134,13 @@ export function DispatchMcpSettingsPanel() {
 
   const copyText = (text: string, kind: CopyTarget) => {
     void navigator.clipboard.writeText(text).then(() => {
+      if (!mounted.current) return
       setCopied(kind)
-      setTimeout(() => setCopied((cur) => (cur === kind ? null : cur)), 1800)
+      setTimeout(() => {
+        if (mounted.current) setCopied((cur) => (cur === kind ? null : cur))
+      }, 1800)
+    }).catch((err) => {
+      if (mounted.current) setError(err instanceof Error && err.message ? err.message : tr('Clipboard unavailable'))
     })
   }
 
@@ -234,8 +255,10 @@ export function DispatchMcpSettingsPanel() {
           <div>
             <h3 className="text-[14px] font-semibold text-ink">{tr('Connector URL & access token')}</h3>
             <p className="mt-0.5 text-[12.5px] text-ink-secondary">
-              {running && expiryText
-                ? tr('Temporary HTTPS tunnel via cloudflared. Auto-closes around {time} when idle.', { time: expiryText })
+              {running
+                ? expiryText
+                  ? tr('Temporary HTTPS tunnel via cloudflared. Auto-closes around {time} when idle.', { time: expiryText })
+                  : tr('Connector is running in persistent mode (no idle auto-shutdown). Only a SHA-256 hash of the token is stored on disk.')
                 : tr('Enable the connector to publish a temporary HTTPS MCP endpoint via cloudflared. Only a SHA-256 hash of the token is stored on disk.')}
             </p>
           </div>
@@ -246,7 +269,9 @@ export function DispatchMcpSettingsPanel() {
 
         <div className="mt-4 flex flex-col gap-3">
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-ink-secondary">{tr('HTTPS MCP URL')}</label>
+            <label className="mb-1 block text-[12px] font-medium text-ink-secondary">
+              {mcpUrl && !mcpUrl.startsWith('https://') ? tr('MCP URL') : tr('HTTPS MCP URL')}
+            </label>
             <div className="flex items-center gap-2">
               <input
                 type="text"
@@ -299,7 +324,7 @@ export function DispatchMcpSettingsPanel() {
       <section className="rounded-2xl border border-line/70 bg-surface p-5 shadow-soft">
         <h3 className="text-[14px] font-semibold text-ink">{tr('Connect from ChatGPT / Dot')}</h3>
         <ol className="mt-2.5 list-decimal space-y-1.5 pl-5 text-[12.5px] leading-relaxed text-ink-secondary">
-          <li>{tr('Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared`).')}</li>
+          <li>{tr('Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared` on macOS, `winget install --id Cloudflare.cloudflared` on Windows, or official apt/.deb/.rpm packages or binary on Linux).')}</li>
           <li>{tr('In ChatGPT / Dot, open Settings → Connectors → Advanced / Developer mode, choose Add MCP server (custom connector), and paste the HTTPS MCP URL above.')}</li>
           <li>{tr('Set authentication to Bearer token (Authorization header) and paste the access token above.')}</li>
           <li>{tr('Start a private Dot chat and ask naturally, for example: "Use my BotArk research agent to summarize today’s AI news." Dot will call list_agents, delegate_task, and get_task_result for you.')}</li>

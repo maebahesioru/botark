@@ -185,7 +185,7 @@ function AddBotFlow({ open, wizardId }: { open: boolean; wizardId: number }) {
         (b) => b.platformId === 'cue' && b.accountIds.includes(login.accountId)
       )
       if (existingCueBot) {
-        if (name.trim()) store.renameBot(existingCueBot.id, name)
+        if (name.trim()) store.renameBot(existingCueBot.id, name, { lock: false })
         if (avatar) store.setBotAvatar(existingCueBot.id, avatar)
         selectBot(existingCueBot.id)
         onClose()

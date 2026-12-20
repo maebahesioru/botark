@@ -18,13 +18,15 @@ import {
   googleAuthUserFromUrl,
   mergeGoogleCookies
 } from '../googleFirstPartyAuth'
+import { buildGeminiWebAttachmentTuple, type GeminiWebAttachmentRef } from './geminiWebAttachments'
+
+export * from './geminiWebAttachments'
 
 export const GEMINI_WEB_ORIGIN = 'https://gemini.google.com'
 export const GEMINI_WEB_APP_PATH = '/app'
 export const GEMINI_WEB_APP_URL = `${GEMINI_WEB_ORIGIN}${GEMINI_WEB_APP_PATH}`
 export const GEMINI_WEB_BATCH_EXECUTE_PATH = '/_/BardChatUi/data/batchexecute'
 export const GEMINI_WEB_STREAM_GENERATE_PATH = '/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate'
-
 export const GEMINI_WEB_COOKIE_ORIGINS = [
   'https://accounts.google.com',
   'https://www.google.com',
@@ -331,6 +333,12 @@ function nonEmptyStr(v: unknown): string | undefined {
   return s || undefined
 }
 
+// Epoch-ms values below 2001-09-09 are not real chat timestamps: Gemini's
+// candidate tuples sometimes carry small stray numbers (e.g. 2) before the
+// [seconds, micros] pair, and parseTimestampMs would otherwise turn them into
+// 1970-01-01 timestamps that sort above every real message.
+const MIN_PLAUSIBLE_MS = 1_000_000_000_000
+
 function parseTimestampMs(raw: unknown): number {
   const arr = asArr(raw)
   if (arr) {
@@ -340,14 +348,19 @@ function parseTimestampMs(raw: unknown): number {
     const micros = Number.isFinite(sub) ? Math.floor(sub / 1000) : 0
     // [seconds, micros] or [seconds, nanos]
     const fracMs = Math.abs(sub) >= 1_000_000 ? Math.floor(sub / 1_000_000) : micros
-    return Math.floor(sec * 1000 + fracMs)
+    const ms = Math.floor(sec * 1000 + fracMs)
+    return ms >= MIN_PLAUSIBLE_MS ? ms : 0
   }
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
-    return raw > 1e12 ? Math.floor(raw) : Math.floor(raw * 1000)
+    const ms = raw > 1e12 ? Math.floor(raw) : Math.floor(raw * 1000)
+    return ms >= MIN_PLAUSIBLE_MS ? ms : 0
   }
   if (typeof raw === 'string' && /^\d+$/.test(raw)) {
     const n = Number(raw)
-    if (Number.isFinite(n) && n > 0) return n > 1e12 ? Math.floor(n) : Math.floor(n * 1000)
+    if (Number.isFinite(n) && n > 0) {
+      const ms = n > 1e12 ? Math.floor(n) : Math.floor(n * 1000)
+      return ms >= MIN_PLAUSIBLE_MS ? ms : 0
+    }
   }
   return 0
 }
@@ -567,6 +580,7 @@ export function buildStreamGenerateBody(
 
 export function buildStreamGeneratePayload(opts: {
   text: string
+  attachments?: ReadonlyArray<Pick<GeminiWebAttachmentRef, 'fileId'>>
   conversationId?: string
   responseId?: string
   candidateId?: string
@@ -575,7 +589,7 @@ export function buildStreamGeneratePayload(opts: {
   clientTurnId?: string
 }): unknown[] {
   const inner: unknown[] = new Array(69).fill(null)
-  inner[0] = [opts.text, 0, null, null, null, null, 0]
+  inner[0] = [opts.text, 0, null, buildGeminiWebAttachmentTuple(opts.attachments), null, null, 0]
   inner[1] = [opts.language || 'en']
   inner[2] = [
     opts.conversationId || '',
@@ -1123,7 +1137,11 @@ function extractUserPromptNode(node: unknown): {
   if (partsIdx < 0) return null
   const parts = arr[partsIdx] as unknown[]
   const text = typeof parts[0] === 'string' ? parts[0] : ''
-  if (!text.trim()) return null
+  if (!text.trim()) {
+    const mediaMap = new Map<string, MuseMediaPartView>()
+    collectMediaFromTree(parts.slice(1), mediaMap)
+    if (mediaMap.size === 0) return null
+  }
   const id = reqIdx >= 0 ? (arr[reqIdx] as string) : ''
   const createdAt = arr.map(parseTimestampMs).find((n) => n > 0) ?? 0
   if (!id && createdAt === 0) return null
@@ -1207,11 +1225,11 @@ export function parseGeminiWebConversation(raw: unknown, conversationId: string)
       const rid = asStr(meta[1]) || asStr(meta[0]) || ''
       const ts = parseTimestampMs(arr[1]) || meta.slice(2).map(parseTimestampMs).find((n) => n > 0) || 0
       const userParts = asArr((arr[2] as unknown[])[0])
-      const userText = asStr(userParts?.[0])?.trim()
+      const userText = asStr(userParts?.[0])?.trim() ?? ''
       let userMsg: GeminiWebTranscriptMessage | undefined
-      if (userText) {
-        const mediaMap = new Map<string, MuseMediaPartView>()
-        collectMediaFromTree(arr[2], mediaMap)
+      const mediaMap = new Map<string, MuseMediaPartView>()
+      collectMediaFromTree(arr[2], mediaMap)
+      if (userText || mediaMap.size > 0) {
         userMsg = {
           id: rid || `geminiweb_${conversationId}_u_rpc_${rpcTurns.length}`,
           role: 'user',
@@ -1317,6 +1335,7 @@ export function parseGeminiWebConversation(raw: unknown, conversationId: string)
     lastTurn = { conversationId, responseId: lastUser?.id ?? '', candidateId: '' }
   }
 
-  const title = messages.find((m) => m.role === 'user')?.text.split('\n')[0]?.slice(0, 80)
+  const title = messages.find((m) => m.role === 'user' && m.text.trim())?.text.split('\n')[0]?.slice(0, 80) ||
+    messages.find((m) => m.role === 'user' && m.media?.length)?.media?.[0]?.name
   return { conversationId, title, messages, lastTurn }
 }

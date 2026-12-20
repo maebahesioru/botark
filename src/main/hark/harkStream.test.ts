@@ -142,6 +142,19 @@ it('cancels the fallback retry wait when the observer aborts', async () => {
   expect(sessionFetch).toHaveBeenCalledTimes(2)
 })
 
+it('does not mutate the caller-supplied afterMessageIds set when skipping blank completed placeholders', async () => {
+  const sse = openStream([snapshot([
+    { id: 'seed', role: 'assistant', content: 'Earlier', jobStatus: 'completed' },
+    { id: 'blank', role: 'assistant', content: '', jobStatus: 'completed' },
+    { id: 'real', role: 'assistant', content: 'Actual reply', jobStatus: 'completed' }
+  ])])
+  sessionFetch.mockResolvedValueOnce(sse.response)
+  const callerIds = new Set(['seed'])
+  await expect(watchHarkConversationSync('account', 'project', { afterMessageIds: callerIds }))
+    .resolves.toMatchObject({ outcome: 'completed', reply: { id: 'real', content: 'Actual reply' } })
+  expect([...callerIds]).toEqual(['seed'])
+})
+
 it('does not invalidate project history for narration-only frames', () => {
   const state = new HarkConversationSyncState()
   state.applyFrame(snapshot([{ id: 'one', content: 'hello' }]))

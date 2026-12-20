@@ -1,5 +1,5 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MuseSchedule, MuseTaskRun } from '@shared/ipc'
 import { EmptyLine, Section } from '@/components/info/Section'
 import { Button } from '@/components/ui/Button'
@@ -73,6 +73,10 @@ function ScheduleRow({
 }
 
 export function SchedulesSection({ accountId }: { accountId: string }) {
+  return <AccountSchedulesSection key={accountId} accountId={accountId} />
+}
+
+function AccountSchedulesSection({ accountId }: { accountId: string }) {
   useDesktopLocale()
   const [items, setItems] = useState<MuseSchedule[]>([])
   const [runs, setRuns] = useState<MuseTaskRun[]>([])
@@ -81,25 +85,39 @@ export function SchedulesSection({ accountId }: { accountId: string }) {
   const [error, setError] = useState<string>()
   const [busyId, setBusyId] = useState<string>()
   const [confirmId, setConfirmId] = useState<string>()
-  const status = useBotStore((s) => s.accounts[accountId]?.status)
+  const connected = useBotStore((s) => isOnlineAccountStatus(s.accounts[accountId]?.status))
+  const request = useRef(0)
+  const historyRequest = useRef(0)
+  const mounted = useRef(false)
+
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const refresh = useCallback(async () => {
+    if (!mounted.current) return
     const muse = getBridge()?.muse
     if (!muse?.listSchedules) return
+    const version = ++request.current
+    const current = () => mounted.current && request.current === version
     setLoading(true)
     setError(undefined)
     try {
-      setItems(await muse.listSchedules(accountId))
+      const next = await muse.listSchedules(accountId)
+      if (current()) setItems(next)
     } catch (err) {
-      setError(cleanSidebarError(err))
+      if (current()) setError(cleanSidebarError(err))
     } finally {
-      setLoading(false)
+      if (current()) setLoading(false)
     }
   }, [accountId])
 
   useEffect(() => {
-    if (isOnlineAccountStatus(status)) void refresh()
-  }, [refresh, status])
+    if (connected) void refresh()
+    else setLoading(false)
+    return () => { request.current++ }
+  }, [refresh, connected])
 
   useEffect(() => {
     const muse = getBridge()?.muse
@@ -124,11 +142,11 @@ export function SchedulesSection({ accountId }: { accountId: string }) {
     setError(undefined)
     try {
       await muse.runSchedule(accountId, id)
-      await refresh()
+      if (mounted.current) await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusyId(undefined)
+      if (mounted.current) setBusyId(undefined)
     }
   }
 
@@ -139,27 +157,32 @@ export function SchedulesSection({ accountId }: { accountId: string }) {
     setError(undefined)
     try {
       await muse.deleteSchedule(accountId, id)
+      if (!mounted.current) return
       setConfirmId(undefined)
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusyId(undefined)
+      if (mounted.current) setBusyId(undefined)
     }
   }
 
   const loadHistory = async (id: string) => {
     const muse = getBridge()?.muse
     if (!muse?.listScheduleRuns) return
+    const version = ++historyRequest.current
+    const current = () => mounted.current && historyRequest.current === version
     setBusyId(id)
     setError(undefined)
     try {
+      const next = await muse.listScheduleRuns(accountId, id)
+      if (!current()) return
       setRunsFor(id)
-      setRuns(await muse.listScheduleRuns(accountId, id))
+      setRuns(next)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (current()) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusyId(undefined)
+      if (mounted.current) setBusyId(undefined)
     }
   }
 

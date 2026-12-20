@@ -157,7 +157,12 @@ export function buildCueSocketUrl(opts: {
     clientType: 'desktop',
     clientVersion: CUE_CLIENT_VERSION,
     'x-product-name': 'manus-agents',
-    deviceId: opts.deviceId
+    deviceId: opts.deviceId,
+    branch: '',
+    maxSessionSubscriptions: '16',
+    sessionViewUpdates: '1',
+    formVersion: '2',
+    webdevHostRevision: '1'
   })
   return `${wsProto}//${parsed.host}/socket.io/?${params.toString()}`
 }
@@ -723,6 +728,34 @@ async function ensureConnectedSocket(
   return ready
 }
 
+function isCueQuotaExhaustedCode(value: unknown): boolean {
+  if (typeof value === 'number') return value === 4001
+  if (typeof value !== 'string') return false
+  const normalized = value.trim().toLowerCase()
+  return normalized === 'agents_quota_exhausted' || normalized === '4001'
+}
+
+function cueQuotaExhaustedError(message?: string): Error & { code: string } {
+  const err = new Error(message || 'Cue 会话额度已用尽，请等待额度重置或升级套餐后重试') as Error & { code: string }
+  err.code = 'agents_quota_exhausted'
+  return err
+}
+
+/**
+ * Cue desktop 1.2.8 sends the client locale's ISO 3166-1 alpha-2 region in
+ * `user_message.countryIsoCode` (e.g. `ja-JP` -> `JP`, `zh-CN` -> `CN`).
+ */
+export function resolveCueCountryIsoCode(locale?: string): string {
+  const tag = locale?.trim() || Intl.DateTimeFormat().resolvedOptions().locale || 'en-US'
+  try {
+    const region = new Intl.Locale(tag).maximize().region
+    if (region && /^[A-Z]{2}$/.test(region)) return region
+  } catch {
+    /* fall through to default */
+  }
+  return 'US'
+}
+
 function readAssistantEventText(ev: Record<string, unknown>): string {
   if (typeof ev['content'] === 'string' && ev['content']) {
     return ev['content']
@@ -995,7 +1028,8 @@ async function sendCueTurn(
       const payloadType = nonEmptyString(payload['type'])
       if (payloadType === 'agent_error' || payloadType === 'error') {
         const msg = nonEmptyString(payload['message'] ?? payload['error']) || 'Cue Agent 执行失败'
-        settleErr(new Error(msg))
+        const errCode = payload['errorType'] ?? payload['error_type'] ?? payload['code']
+        settleErr(isCueQuotaExhaustedCode(errCode) ? cueQuotaExhaustedError(msg) : new Error(msg))
         return
       }
       if (payloadType !== 'event') return
@@ -1042,6 +1076,13 @@ async function sendCueTurn(
         const id = nonEmptyString(ev['id']) || latestReplyId || createCueEventId()
         if (managed.completedMessages.has(id)) return
         if (!freshSignal && !confirmedLive && !messages.has(id)) return
+        const errObj = asRecord(ev['error'])
+        const errCode =
+          ev['errorType'] ?? ev['error_type'] ?? ev['errorCode'] ?? ev['error_code'] ?? errObj?.['type'] ?? errObj?.['code']
+        if (isCueQuotaExhaustedCode(errCode)) {
+          settleErr(cueQuotaExhaustedError())
+          return
+        }
         const fullText = readAssistantEventText(ev)
         const media = extractCueEventMedia(ev)
         if (fullText || media.length > 0 || messages.has(id)) {
@@ -1138,19 +1179,24 @@ async function sendCueTurn(
       clearJoinTimers()
       try {
         sentAtMs = Date.now()
-        managed.ws.send(
-          encodeSocketIoEvent('message', {
-            id: msgId,
-            timestamp: sentAtMs,
-            type: 'user_message',
-            sessionId,
-            messageType: wireAttachments.length > 0 && !text.trim() ? 'file' : 'text',
-            taskMode: 'standard',
-            content: text,
-            attachments: wireAttachments,
-            deliveryMode: 'interrupt'
-          })
-        )
+        const frame = encodeSocketIoEvent('message', {
+          id: msgId,
+          timestamp: sentAtMs,
+          type: 'user_message',
+          sessionId,
+          messageStatus: 'pending',
+          messageType: wireAttachments.length > 0 && !text.trim() ? 'file' : 'text',
+          taskMode: 'agent',
+          agentVersion: 'agent',
+          content: text,
+          contents: [{ type: 'text', value: text }],
+          attachments: wireAttachments,
+          extData: { capabilities: {}, desktopBinding: null, mode: 'lite' },
+          countryIsoCode: resolveCueCountryIsoCode(),
+          bubbles: [text],
+          deliveryMode: 'interrupt'
+        })
+        managed.ws.send(frame)
         armInactivityTimeout()
       } catch (err) {
         settleErr(err instanceof Error ? err : new Error(String(err)))

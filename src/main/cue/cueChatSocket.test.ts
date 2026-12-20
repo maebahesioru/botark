@@ -37,6 +37,7 @@ import {
   createCueEventId,
   encodeSocketIoEvent,
   parseSocketIoPacket,
+  resolveCueCountryIsoCode,
   sendCueNativeMessage,
   stopCueChatSocket,
   syncCueWatchedSessions
@@ -68,6 +69,18 @@ describe('Cue native Engine.IO / Socket.IO chat client', () => {
     expect(url.searchParams.get('transport')).toBe('websocket')
     expect(url.searchParams.get('x-product-name')).toBe('manus-agents')
     expect(url.searchParams.get('deviceId')).toBe('dev_1')
+    expect(url.searchParams.get('clientVersion')).toBe('1.2.8')
+    expect(url.searchParams.get('maxSessionSubscriptions')).toBe('16')
+    expect(url.searchParams.get('sessionViewUpdates')).toBe('1')
+    expect(url.searchParams.get('formVersion')).toBe('2')
+    expect(url.searchParams.get('webdevHostRevision')).toBe('1')
+
+    expect(resolveCueCountryIsoCode('ja-JP')).toBe('JP')
+    expect(resolveCueCountryIsoCode('zh-CN')).toBe('CN')
+    expect(resolveCueCountryIsoCode('zh-TW')).toBe('TW')
+    expect(resolveCueCountryIsoCode('en-US')).toBe('US')
+    expect(resolveCueCountryIsoCode('ko')).toBe('KR')
+    expect(resolveCueCountryIsoCode('not a locale')).toBe('US')
 
     expect(parseSocketIoPacket('2')).toEqual({ kind: 'ping' })
     expect(parseSocketIoPacket('40{"sid":"s1"}')).toEqual({ kind: 'connect', payload: { sid: 's1' } })
@@ -187,6 +200,18 @@ describe('Cue native Engine.IO / Socket.IO chat client', () => {
       .filter((f) => f.startsWith('42'))
       .map((f) => (JSON.parse(f.slice(2)) as [string, Record<string, unknown>])[1]!)
     expect(sentMessages.map((m) => m['type'])).toEqual(['join_session', 'user_message'])
+    expect(sentMessages[1]).toMatchObject({
+      messageStatus: 'pending',
+      messageType: 'text',
+      taskMode: 'agent',
+      agentVersion: 'agent',
+      content: '你好',
+      contents: [{ type: 'text', value: '你好' }],
+      extData: { capabilities: {}, desktopBinding: null, mode: 'lite' },
+      countryIsoCode: resolveCueCountryIsoCode(),
+      bubbles: ['你好'],
+      deliveryMode: 'interrupt'
+    })
     for (const msg of sentMessages) {
       expect(msg['id']).toMatch(/^[A-Za-z0-9]{22}$/)
     }
@@ -844,6 +869,108 @@ describe('Cue native Engine.IO / Socket.IO chat client', () => {
       text: '分析完成',
       tools: [{ id: 't1', name: 'browser', toolType: 'browser', status: 'completed', summary: '搜索文档' }],
       media: [{ kind: 'image', path: 'https://files.manuscdn.com/out.png', name: 'out.png', mimeType: 'image/png', imageId: 'img1' }]
+    })
+  })
+
+  it('ignores warm-session replays of untimestamped or duplicate agents_quota_exhausted frames', async () => {
+    const wss = new WebSocketServer({ port: 0 })
+    servers.push(wss)
+    const port = (wss.address() as AddressInfo).port
+    let turnCount = 0
+
+    wss.on('connection', (ws) => {
+      ws.send('0{}')
+      ws.on('message', (data) => {
+        const packet = parseSocketIoPacket(data.toString())
+        if (packet.kind === 'connect') {
+          ws.send('40{}')
+          return
+        }
+        if (packet.kind !== 'event') return
+        const payload = packet.payload as { type: string; sessionId: string; id?: string }
+        if (payload.type !== 'user_message') return
+        turnCount += 1
+        const emit = (event: object) =>
+          ws.send(encodeSocketIoEvent('message', { type: 'event', sessionId: payload.sessionId, event }))
+        if (turnCount === 1) {
+          emit({ type: 'chat', sender: 'user', id: payload.id })
+          emit({ type: 'chat', sender: 'assistant', id: 'warm_turn_1', content: 'first ok', timestamp: Date.now() })
+          emit({ type: 'statusUpdate', agentStatus: 'stopped', timestamp: Date.now() })
+          return
+        }
+        emit({ type: 'chat', sender: 'assistant', id: 'old_quota_replay', errorType: 'agents_quota_exhausted' })
+        emit({ type: 'chat', sender: 'assistant', id: 'warm_turn_1', errorType: 'agents_quota_exhausted' })
+        setTimeout(() => {
+          emit({ type: 'chat', sender: 'user', id: payload.id })
+          emit({ type: 'statusUpdate', agentStatus: 'running' })
+          emit({ type: 'chat', sender: 'assistant', id: 'warm_turn_2', content: 'second ok', timestamp: Date.now() })
+          emit({ type: 'statusUpdate', agentStatus: 'stopped', timestamp: Date.now() })
+        }, 20)
+      })
+    })
+
+    const opts = {
+      accountId: 'acc_warm_quota_replay',
+      sessionId: 'sess_warm_quota_replay',
+      wsBaseUrl: `http://127.0.0.1:${port}`,
+      timeoutMs: 2_000
+    }
+    await expect(sendCueNativeMessage({ ...opts, text: 'first' })).resolves.toMatchObject({
+      reply: { id: 'warm_turn_1', text: 'first ok' }
+    })
+    await expect(sendCueNativeMessage({ ...opts, requestId: 'req_warm_quota_2', text: 'second' })).resolves.toMatchObject({
+      reply: { id: 'warm_turn_2', text: 'second ok' }
+    })
+  })
+
+  it('rejects only on structured quota error codes, not assistant text mentioning quota copy', async () => {
+    const wss = new WebSocketServer({ port: 0 })
+    servers.push(wss)
+    const port = (wss.address() as AddressInfo).port
+    let turnCount = 0
+
+    wss.on('connection', (ws) => {
+      ws.send('0{}')
+      ws.on('message', (data) => {
+        const packet = parseSocketIoPacket(data.toString())
+        if (packet.kind === 'connect') {
+          ws.send('40{}')
+          return
+        }
+        if (packet.kind !== 'event') return
+        const payload = packet.payload as { type: string; sessionId: string; id?: string }
+        if (payload.type !== 'user_message') return
+        turnCount += 1
+        const emit = (event: object) =>
+          ws.send(encodeSocketIoEvent('message', { type: 'event', sessionId: payload.sessionId, event }))
+        emit({ type: 'chat', sender: 'user', id: payload.id })
+        if (turnCount === 1) {
+          emit({
+            type: 'chat',
+            sender: 'assistant',
+            id: 'quota_copy',
+            content: '可以这样写提示语：「当前用量已达上限，请稍后重试」',
+            timestamp: Date.now()
+          })
+          emit({ type: 'statusUpdate', agentStatus: 'stopped', timestamp: Date.now() })
+          return
+        }
+        emit({ type: 'statusUpdate', agentStatus: 'running', timestamp: Date.now() })
+        emit({ type: 'chat', sender: 'assistant', id: 'quota_live', errorType: 'agents_quota_exhausted', timestamp: Date.now() })
+      })
+    })
+
+    const opts = {
+      accountId: 'acc_structured_quota',
+      sessionId: 'sess_structured_quota',
+      wsBaseUrl: `http://127.0.0.1:${port}`,
+      timeoutMs: 2_000
+    }
+    await expect(sendCueNativeMessage({ ...opts, text: 'write copy' })).resolves.toMatchObject({
+      reply: { id: 'quota_copy' }
+    })
+    await expect(sendCueNativeMessage({ ...opts, text: 'run again' })).rejects.toMatchObject({
+      code: 'agents_quota_exhausted'
     })
   })
 

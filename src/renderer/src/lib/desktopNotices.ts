@@ -473,5 +473,18 @@ export const desktopNotices: Record<string, string> = {
   "验证期间 DS Bot 账号配置已更改，请重试": "DS Bot account configuration changed during validation, please try again",
   "验证期间 Hermes 账号配置已更改，请重试": "Hermes account configuration changed during validation, please try again",
   "请先在下方勾选至少一个允许委派的 Grok Bot 智能体。": "Select at least one Grok Bot agent below before enabling the connector.",
-  "已取消开启跨平台调度连接器。": "Connector setup was canceled."
+  "已取消开启跨平台调度连接器。": "Connector setup was canceled.",
+  "Gemini 网页版每条消息最多上传 10 张图片": "Gemini Web supports up to 10 images per message",
+  "图片附件「{0}」内容为空，无法上传": "Image attachment \"{0}\" is empty and cannot be uploaded",
+  "图片「{0}」超过 Gemini 网页版 20 MB 上传上限": "Image \"{0}\" exceeds the Gemini Web 20 MB upload limit",
+  "图片超过 Gemini 网页版 20 MB 上传上限": "Image exceeds the Gemini Web 20 MB upload limit",
+  "Gemini 网页版目前仅支持发送图片附件（PNG、JPEG、WebP、GIF），暂不支持「{0}」": "Gemini Web currently supports image attachments only (PNG, JPEG, WebP, GIF); \"{0}\" is not supported",
+  "Gemini 网页版目前仅支持发送图片附件（PNG、JPEG、WebP、GIF）": "Gemini Web currently supports image attachments only (PNG, JPEG, WebP, GIF)",
+  "Gemini 网页版拒绝了图片上传（HTTP {0}），请重新登录": "Gemini Web rejected the image upload (HTTP {0}). Sign in again.",
+  "Gemini 网页版图片上传过于频繁（HTTP 429），请稍后再试": "Gemini Web is rate limiting image uploads (HTTP 429). Try again shortly.",
+  "Gemini 网页版图片上传失败（HTTP {0}）": "Gemini Web image upload failed (HTTP {0})",
+  "Gemini 网页版图片上传超时，请检查网络或账号代理后重试": "Gemini Web image upload timed out. Check your network or account proxy and try again.",
+  "Gemini 网页版图片上传失败：{0}": "Gemini Web image upload failed: {0}",
+  "Gemini 网页版图片上传未返回有效的文件引用": "Gemini Web image upload did not return a valid file reference",
+  "Gemini 网页版图片上传返回了不在允许列表中的上传地址": "Gemini Web image upload returned a disallowed upload URL"
 }

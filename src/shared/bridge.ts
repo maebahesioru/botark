@@ -355,6 +355,11 @@ export interface MobileSyncBridge {
   onSendCommand(listener: (command: MobileSendCommand) => MobileSendResult): () => void
   onSendRoomCommand(listener: (command: MobileRoomSendCommand) => MobileSendResult): () => void
   onCreateRoomCommand?(listener: (command: MobileRoomCreateCommand) => MobileRoomCreateResult): () => void
+  onDecideDecisionCommand?(
+    listener: (
+      command: import('./mobileSync').MobileDecisionDecideCommand
+    ) => Promise<import('./mobileSync').MobileDecisionDecideResult> | import('./mobileSync').MobileDecisionDecideResult
+  ): () => void
 }
 
 export interface VaultBridge {

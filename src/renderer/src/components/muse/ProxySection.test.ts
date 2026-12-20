@@ -35,4 +35,10 @@ describe('parseInlineProxyInput', () => {
       password: 'sec:ret'
     })
   })
+
+  it('rejects out-of-range ports instead of forwarding invalid ports to the vault store', () => {
+    expect(parseInlineProxyInput('http://127.0.0.1:70000', 'http')).toBeNull()
+    expect(parseInlineProxyInput('socks5://127.0.0.1:0', 'socks5')).toBeNull()
+    expect(parseInlineProxyInput('127.0.0.1:99999', 'http')).toBeNull()
+  })
 })

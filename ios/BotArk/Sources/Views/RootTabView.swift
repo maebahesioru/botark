@@ -181,7 +181,7 @@ struct RootTabView: View {
         HStack(spacing: 4) {
             ForEach(BotArkTab.allCases, id: \.self) { tab in
                 let active = selectedTab == tab
-                let badge = tab == .approvals ? store.pendingApprovals.count : 0
+                let badge = tab == .approvals ? store.inboxBadgeCount : 0
 
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()

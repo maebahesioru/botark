@@ -305,6 +305,22 @@ public struct SyncedMessage: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+public struct SyncedApprovalOptionDetail: Codable, Equatable, Sendable {
+    public let kind: String
+    public let label: String?
+    public let labelKind: String?
+    public let scope: String?
+    public let opensUrl: String?
+
+    public init(kind: String, label: String? = nil, labelKind: String? = nil, scope: String? = nil, opensUrl: String? = nil) {
+        self.kind = kind
+        self.label = label
+        self.labelKind = labelKind
+        self.scope = scope
+        self.opensUrl = opensUrl
+    }
+}
+
 public struct SyncedApproval: Codable, Identifiable, Equatable, Sendable {
     public let id: String
     public var status: String
@@ -314,6 +330,11 @@ public struct SyncedApproval: Codable, Identifiable, Equatable, Sendable {
     public var host: String?
     public var decisionOptions: [String]?
     public var reason: String?
+    /// decisions-v1 enriched metadata (omitted by older desktops and for legacy clients).
+    public var hasExplicitTitle: Bool?
+    public var decisionOptionDetails: [SyncedApprovalOptionDetail]?
+    public var createdAt: Double?
+    public var expiresAt: Double?
 
     public init(
         id: String,
@@ -323,7 +344,11 @@ public struct SyncedApproval: Codable, Identifiable, Equatable, Sendable {
         approvalType: String? = nil,
         host: String? = nil,
         decisionOptions: [String]? = nil,
-        reason: String? = nil
+        reason: String? = nil,
+        hasExplicitTitle: Bool? = nil,
+        decisionOptionDetails: [SyncedApprovalOptionDetail]? = nil,
+        createdAt: Double? = nil,
+        expiresAt: Double? = nil
     ) {
         self.id = id
         self.status = status
@@ -333,6 +358,155 @@ public struct SyncedApproval: Codable, Identifiable, Equatable, Sendable {
         self.host = host
         self.decisionOptions = decisionOptions
         self.reason = reason
+        self.hasExplicitTitle = hasExplicitTitle
+        self.decisionOptionDetails = decisionOptionDetails
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+    }
+}
+
+public struct SyncedDecisionOption: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let label: String
+    public let style: String?
+    public let decision: String?
+    public let scope: String?
+    public let opensUrl: String?
+    public let labelVariant: String?
+    public let serviceName: String?
+
+    public init(
+        id: String,
+        label: String,
+        style: String? = nil,
+        decision: String? = nil,
+        scope: String? = nil,
+        opensUrl: String? = nil,
+        labelVariant: String? = nil,
+        serviceName: String? = nil
+    ) {
+        self.id = id
+        self.label = label
+        self.style = style
+        self.decision = decision
+        self.scope = scope
+        self.opensUrl = opensUrl
+        self.labelVariant = labelVariant
+        self.serviceName = serviceName
+    }
+
+    /// Localizes known canonical kinds while preserving server-supplied custom labels verbatim.
+    public var displayLabel: String {
+        let kind = decision ?? id
+        switch kind {
+        case "allow_once", "approve":
+            if label != "Allow once" { return label }
+            return String(localized: "Allow once")
+        case "allow_session":
+            if label != "Allow for this task" { return label }
+            return String(localized: "Allow for this task")
+        case "allow_always":
+            if labelVariant == "uploads" || label == "Always allow uploads to this site" {
+                return String(localized: "Always allow uploads to this site")
+            }
+            if labelVariant == "site" || (scope == "destination_domain" && label == "Always allow this site") {
+                return String(localized: "Always allow this site")
+            }
+            if labelVariant == "item" || (scope == "entity" && label == "Always allow for this item") {
+                return String(localized: "Always allow for this item")
+            }
+            if labelVariant == "connector_service", let serviceName, !serviceName.isEmpty {
+                return String.localizedStringWithFormat(String(localized: "Always allow all %@ actions"), serviceName)
+            }
+            if labelVariant == "connector_all" || (scope == "connector_all_actions" && label == "Always allow all connector actions") {
+                return String(localized: "Always allow all connector actions")
+            }
+            if labelVariant == "always" {
+                return String(localized: "Always allow")
+            }
+            if label != "Always allow" { return label }
+            return String(localized: "Always allow")
+        case "deny", "reject":
+            if label != "Deny" { return label }
+            return String(localized: "Deny")
+        case "deny_always":
+            if label != "Always deny" { return label }
+            return String(localized: "Always deny")
+        case "confirm":
+            if label != "Confirm" { return label }
+            return String(localized: "Confirm")
+        case "cancel":
+            if label != "Cancel" { return label }
+            return String(localized: "Cancel")
+        default:
+            return label
+        }
+    }
+}
+
+public struct SyncedDecision: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let source: String
+    public let botId: String?
+    public let roomId: String?
+    public let accountId: String
+    /// Raw platform wire ID kept as String so internal/future sources never fail snapshot decoding.
+    public let platformId: String
+    public let approvalId: String?
+    public let title: String
+    public let detail: String?
+    public let createdAt: Double
+    public let expiresAt: Double?
+    public let status: String
+    public let resolvedOptionId: String?
+    public let options: [SyncedDecisionOption]
+
+    public var platform: PlatformId? { PlatformId(rawValue: platformId) }
+
+    public init(
+        id: String,
+        source: String,
+        botId: String? = nil,
+        roomId: String? = nil,
+        accountId: String,
+        platformId: String,
+        approvalId: String? = nil,
+        title: String,
+        detail: String? = nil,
+        createdAt: Double,
+        expiresAt: Double? = nil,
+        status: String = "pending",
+        resolvedOptionId: String? = nil,
+        options: [SyncedDecisionOption]
+    ) {
+        self.id = id
+        self.source = source
+        self.botId = botId
+        self.roomId = roomId
+        self.accountId = accountId
+        self.platformId = platformId
+        self.approvalId = approvalId
+        self.title = title
+        self.detail = detail
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+        self.status = status
+        self.resolvedOptionId = resolvedOptionId
+        self.options = options
+    }
+
+    public func isPending(nowMs: Double = Date().timeIntervalSince1970 * 1000) -> Bool {
+        guard status == "pending" else { return false }
+        if let expiresAt, expiresAt > 0, expiresAt <= nowMs { return false }
+        return true
+    }
+
+    public var sourceBadge: String {
+        switch source {
+        case "hermes": return "Hermes"
+        case "muse-sentinel": return "Muse Sentinel"
+        default: return "BotArk"
+        }
     }
 }
 
@@ -535,6 +709,7 @@ public struct WorkspaceSnapshot: Codable, Equatable, Sendable {
     public var messages: [String: [SyncedMessage]]
     public var approvals: [String: [SyncedApproval]]
     public var rooms: [SyncedRoom]?
+    public var decisions: [SyncedDecision]?
 
     public static let empty = WorkspaceSnapshot(
         version: 1,
@@ -546,7 +721,8 @@ public struct WorkspaceSnapshot: Codable, Equatable, Sendable {
         accounts: [:],
         messages: [:],
         approvals: [:],
-        rooms: []
+        rooms: [],
+        decisions: nil
     )
 
     public var collaborationRooms: [SyncedRoom] { rooms ?? [] }
@@ -711,6 +887,49 @@ public struct CreateRoomApiResponse: Decodable, Sendable {
     public let message: String?
 }
 
+public struct DecideDecisionRequest: Encodable, Equatable, Sendable {
+    public let optionId: String
+    public let clientRequestId: String
+
+    public init(optionId: String, clientRequestId: String) {
+        self.optionId = optionId
+        self.clientRequestId = clientRequestId
+    }
+}
+
+public struct DecideDecisionApiResponse: Decodable, Equatable, Sendable {
+    public let ok: Bool
+    public let decisionId: String?
+    public let optionId: String?
+    public let status: String?
+    public let alreadyResolved: Bool?
+    public let code: String?
+    public let message: String?
+}
+
+/// Reuses one idempotency key across retries of the same `[decisionId, optionId]` tap.
+public struct DecisionRequestTracker: Sendable {
+    private var idsByTarget: [String: String] = [:]
+
+    public init() {}
+
+    public static func makeClientRequestId() -> String {
+        "ios_decide_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
+    }
+
+    public mutating func clientRequestId(decisionId: String, optionId: String) -> String {
+        let key = "\(decisionId)\u{1F}\(optionId)"
+        if let existing = idsByTarget[key] { return existing }
+        let next = Self.makeClientRequestId()
+        idsByTarget[key] = next
+        return next
+    }
+
+    public mutating func clear(decisionId: String) {
+        idsByTarget = idsByTarget.filter { !$0.key.hasPrefix("\(decisionId)\u{1F}") }
+    }
+}
+
 public struct PairedDesktopInfo: Codable, Equatable, Sendable {
     public var deviceId: String
     public var deviceToken: String
@@ -836,5 +1055,6 @@ public struct MobileWsEnvelope: Codable, Sendable {
     public let status: ConnectionStatus?
     public let detail: String?
     public let pending: [SyncedApproval]?
+    public let decisions: [SyncedDecision]?
     public let capabilities: [String]?
 }

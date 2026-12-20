@@ -35,6 +35,11 @@ describe('macOS Settings command', () => {
     expect(submenu).toEqual(expect.arrayContaining([expect.objectContaining({ label: '설정…' })]))
   })
 
+  it('provides the Catalan label for a Catalan macOS locale', () => {
+    const submenu = settingsMenuTemplate('BotArk', vi.fn(), 'ca-ES')[0]?.submenu
+    expect(submenu).toEqual(expect.arrayContaining([expect.objectContaining({ label: 'Configuració…' })]))
+  })
+
   it('opens once after the new or reloaded renderer is ready', () => {
     const send = vi.fn()
     const queue = createSettingsRequestQueue(send)

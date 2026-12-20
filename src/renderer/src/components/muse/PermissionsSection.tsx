@@ -1,5 +1,5 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { asObj } from '@shared/parse'
 import { EmptyLine, Section } from '@/components/info/Section'
 import { Button } from '@/components/ui/Button'
@@ -7,7 +7,7 @@ import { TextInput } from '@/components/ui/Field'
 import { Select } from '@/components/ui/Select'
 import { RefreshButton } from '@/components/muse/RefreshButton'
 import { getBridge } from '@/lib/bridge'
-import { cleanSidebarError } from '@/lib/sidebarCompat'
+import { cleanSidebarError, isOnlineAccountStatus } from '@/lib/sidebarCompat'
 import { useBotStore } from '@/store/botStore'
 import { t } from '@/lib/i18n'
 
@@ -130,6 +130,10 @@ const MODES: Array<{ value: 'auto_allow' | 'always_ask'; label: () => string }> 
 ]
 
 export function PermissionsSection({ accountId }: { accountId: string }) {
+  return <AccountPermissionsSection key={accountId} accountId={accountId} />
+}
+
+function AccountPermissionsSection({ accountId }: { accountId: string }) {
   useDesktopLocale()
   const [state, setState] = useState<PermState>({ activeGrants: [], raw: {}, rows: [] })
   const [network, setNetwork] = useState<'auto_allow' | 'always_ask' | ''>('')
@@ -143,14 +147,24 @@ export function PermissionsSection({ accountId }: { accountId: string }) {
   const [hint, setHint] = useState<string>()
   const [unavailable, setUnavailable] = useState(false)
   const [canWrite, setCanWrite] = useState(false)
-  const status = useBotStore((s) => s.accounts[accountId]?.status)
+  const connected = useBotStore((s) => isOnlineAccountStatus(s.accounts[accountId]?.status))
+  const request = useRef(0)
+  const mounted = useRef(false)
+
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const refresh = useCallback(async () => {
+    if (!mounted.current) return
     const muse = getBridge()?.muse
     if (!muse?.rpc) {
       setUnavailable(true)
       return
     }
+    const version = ++request.current
+    const current = () => mounted.current && request.current === version
     setLoading(true)
     setError(undefined)
     setUnavailable(false)
@@ -160,6 +174,7 @@ export function PermissionsSection({ accountId }: { accountId: string }) {
         muse.rpc({ accountId, method: 'egress.permissions', params: {} }).catch(() => null),
         muse.rpc({ accountId, method: 'egress.permissions.active', params: {} }).catch(() => null)
       ])
+      if (!current()) return
       if (!settingsRaw && !permsRaw && !activeRaw) {
         setUnavailable(true)
         setCanWrite(false)
@@ -173,18 +188,21 @@ export function PermissionsSection({ accountId }: { accountId: string }) {
       setConnector(c === 'auto_allow' || c === 'always_ask' ? c : '')
       setCanWrite(Boolean(n || c || settingsRaw || permsRaw))
     } catch (err) {
+      if (!current()) return
       setState({ activeGrants: [], raw: {}, rows: [] })
       setError(cleanSidebarError(err))
       setUnavailable(true)
       setCanWrite(false)
     } finally {
-      setLoading(false)
+      if (current()) setLoading(false)
     }
   }, [accountId])
 
   useEffect(() => {
-    if (status === 'online' || status === 'busy' || status === 'attention') void refresh()
-  }, [refresh, status])
+    if (connected) void refresh()
+    else setLoading(false)
+    return () => { request.current++ }
+  }, [refresh, connected])
 
   const save = async () => {
     const muse = getBridge()?.muse
@@ -199,12 +217,13 @@ export function PermissionsSection({ accountId }: { accountId: string }) {
         connector_default: connector || state.connectorDefault
       }
       await muse.rpc({ accountId, method: 'permissions.settings.update', params: body })
+      if (!mounted.current) return
       setHint(t('Permissions saved'))
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setSaving(false)
+      if (mounted.current) setSaving(false)
     }
   }
 
@@ -216,12 +235,13 @@ export function PermissionsSection({ accountId }: { accountId: string }) {
     setHint(undefined)
     try {
       await muse.rpc({ accountId, method, params })
+      if (!mounted.current) return
       setHint(msg)
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setSaving(false)
+      if (mounted.current) setSaving(false)
     }
   }
 
@@ -237,7 +257,7 @@ export function PermissionsSection({ accountId }: { accountId: string }) {
         mode: ruleMode
       },
       t('Network rule updated')
-    ).then(() => setRuleHost(''))
+    ).then(() => { if (mounted.current) setRuleHost('') })
   }
 
   const revokeGrant = (g: ActiveGrant) => {

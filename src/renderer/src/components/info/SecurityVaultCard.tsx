@@ -264,15 +264,38 @@ export function keychainEncryptionLabel(
   )
 }
 
+export function codeSigningLabel(
+  status: Pick<SecurityVaultStatus, 'codeSigned' | 'signingAuthority'> | null | undefined,
+  platform?: string
+): string {
+  if (!status?.codeSigned) return t("Local development build")
+  if (status.signingAuthority?.includes('Developer ID') || platform === 'darwin') {
+    return t("Signed with Apple Developer ID")
+  }
+  return t("Packaged desktop build")
+}
+
+export function codeSigningDetail(
+  status: Pick<SecurityVaultStatus, 'codeSigned' | 'signingAuthority'> | null | undefined,
+  platform?: string
+): string {
+  if (status?.signingAuthority) return status.signingAuthority
+  if (platform === 'darwin') return t("Release builds use Hardened Runtime and notarization")
+  return status?.codeSigned ? t("Packaged desktop release build") : t("Local development build")
+}
+
 export function SecurityVaultCenter() {
   useDesktopLocale()
   const tr = useT()
+  const platform = getBridge()?.platform
   const [status, setStatus] = useState<SecurityVaultStatus | null>(null)
   const [loading, setLoading] = useState(false)
   const [hint, setHint] = useState<string>()
+  const [error, setError] = useState<string>()
 
   const refresh = useCallback(async () => {
     setLoading(true)
+    setError(undefined)
     try {
       const next = await fetchSecurityVaultStatus()
       setStatus(next)
@@ -286,8 +309,10 @@ export function SecurityVaultCenter() {
   }, [refresh])
 
   const handleHarden = async () => {
+    if (loading) return
     setLoading(true)
     setHint(undefined)
+    setError(undefined)
     try {
       const res = await hardenSecurityVaultPermissions()
       if (res) {
@@ -297,6 +322,8 @@ export function SecurityVaultCenter() {
             ? tr("Set {n} vault files to owner-only read and write (0600).", { n: res.repaired })
             : tr("All encrypted vault files already have owner-only permissions (0600).")
         )
+      } else {
+        setError(tr("Could not update vault file permissions. Check file access and try again."))
       }
     } finally {
       setLoading(false)
@@ -330,6 +357,11 @@ export function SecurityVaultCenter() {
       {hint && (
         <div className="border-b border-line bg-status-online/8 px-4 py-2 text-[12px] text-status-online-ink">
           {desktopNotice(hint)}
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="border-b border-line bg-status-error/8 px-4 py-2 text-[12px] text-status-error">
+          {desktopNotice(error)}
         </div>
       )}
 
@@ -370,10 +402,10 @@ export function SecurityVaultCenter() {
                 status?.codeSigned ? 'bg-status-online' : 'bg-ink-muted'
               )}
             />
-            {status?.codeSigned ? tr("Signed with Apple Developer ID") : tr("Local development build")}
+            {codeSigningLabel(status, platform)}
           </p>
           <p className="mt-0.5 truncate text-[11px] text-ink-muted">
-            {status?.signingAuthority ?? tr("Release builds use Hardened Runtime and notarization")}
+            {codeSigningDetail(status, platform)}
           </p>
         </div>
       </div>

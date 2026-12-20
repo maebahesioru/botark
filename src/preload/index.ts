@@ -379,6 +379,23 @@ const bridge: BotHubBridge = {
       }
       ipcRenderer.on(MOBILE_SYNC_CHANNELS.createRoomCommand, handler)
       return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.createRoomCommand, handler)
+    },
+    onDecideDecisionCommand: (listener) => {
+      const handler = (_event: unknown, requestId: string, command: import('@shared/mobileSync').MobileDecisionDecideCommand) => {
+        Promise.resolve()
+          .then(() => listener(command))
+          .catch((error: unknown): import('@shared/mobileSync').MobileDecisionDecideResult => ({
+            ok: false,
+            status: 503,
+            code: 'unavailable',
+            message: error instanceof Error ? error.message : 'Desktop could not resolve the decision'
+          }))
+          .then((result) => {
+            ipcRenderer.send(MOBILE_SYNC_CHANNELS.decideDecisionCommandResult, requestId, result)
+          })
+      }
+      ipcRenderer.on(MOBILE_SYNC_CHANNELS.decideDecisionCommand, handler)
+      return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.decideDecisionCommand, handler)
     }
   },
   vault: {

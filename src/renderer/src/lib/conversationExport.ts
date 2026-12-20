@@ -13,7 +13,7 @@ export function buildConversationMarkdown(
   exportedAt = new Date()
 ): string {
   const date = new Intl.DateTimeFormat(
-    locale === 'zh' ? 'zh-CN' : locale === 'ja' ? 'ja-JP' : locale === 'es' ? 'es-ES' : locale === 'ko' ? 'ko-KR' : 'en',
+    locale === 'zh' ? 'zh-CN' : locale === 'ja' ? 'ja-JP' : locale === 'es' ? 'es-ES' : locale === 'ko' ? 'ko-KR' : locale === 'ca' ? 'ca' : 'en',
     { dateStyle: 'medium', timeStyle: 'short' }
   )
   const title = translate(locale, '{name} ({platform})', { name: bot.name, platform: platformName })

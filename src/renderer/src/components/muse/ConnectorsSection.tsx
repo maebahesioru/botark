@@ -1,5 +1,5 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { MuseConnectorView } from "@shared/ipc"
 import { EmptyLine, Section } from "@/components/info/Section"
 import { Button } from "@/components/ui/Button"
@@ -11,6 +11,10 @@ import { cleanSidebarError, isOnlineAccountStatus } from "@/lib/sidebarCompat"
 import { useBotStore } from "@/store/botStore"
 
 export function ConnectorsSection({ accountId }: { accountId: string }) {
+  return <AccountConnectorsSection key={accountId} accountId={accountId} />
+}
+
+function AccountConnectorsSection({ accountId }: { accountId: string }) {
   useDesktopLocale()
   const [items, setItems] = useState<MuseConnectorView[]>([])
   const [loading, setLoading] = useState(false)
@@ -20,25 +24,38 @@ export function ConnectorsSection({ accountId }: { accountId: string }) {
   const [hint, setHint] = useState<string>()
   const [filter, setFilter] = useState("")
   const [expanded, setExpanded] = useState(false)
-  const status = useBotStore((s) => s.accounts[accountId]?.status)
+  const connected = useBotStore((s) => isOnlineAccountStatus(s.accounts[accountId]?.status))
+  const request = useRef(0)
+  const mounted = useRef(false)
+
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const refresh = useCallback(async () => {
+    if (!mounted.current) return
     const muse = getBridge()?.muse
     if (!muse?.listConnectors) return
+    const version = ++request.current
+    const current = () => mounted.current && request.current === version
     setLoading(true)
     setError(undefined)
     try {
-      setItems(await muse.listConnectors(accountId))
+      const next = await muse.listConnectors(accountId)
+      if (current()) setItems(next)
     } catch (err) {
-      setError(cleanSidebarError(err))
+      if (current()) setError(cleanSidebarError(err))
     } finally {
-      setLoading(false)
+      if (current()) setLoading(false)
     }
   }, [accountId])
 
   useEffect(() => {
-    if (isOnlineAccountStatus(status)) void refresh()
-  }, [refresh, status])
+    if (connected) void refresh()
+    else setLoading(false)
+    return () => { request.current++ }
+  }, [refresh, connected])
 
   useEffect(() => {
     const muse = getBridge()?.muse
@@ -56,9 +73,10 @@ export function ConnectorsSection({ accountId }: { accountId: string }) {
     setHint(undefined)
     try {
       const result = await muse.connectConnector(accountId, id)
+      if (!mounted.current) return
       if (result.oauthUrl) {
         await muse.openHttps?.(result.oauthUrl)
-        setHint(result.message || desktopCopy("请在浏览器完成授权，然后点刷新", "Finish authorizing in your browser, then refresh."))
+        if (mounted.current) setHint(result.message || desktopCopy("请在浏览器完成授权，然后点刷新", "Finish authorizing in your browser, then refresh."))
       } else if (!result.ok) {
         setError(result.message || desktopCopy("连接失败", "Connection failed"))
       } else {
@@ -66,9 +84,9 @@ export function ConnectorsSection({ accountId }: { accountId: string }) {
         await refresh()
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusyId(undefined)
+      if (mounted.current) setBusyId(undefined)
     }
   }
 
@@ -83,13 +101,14 @@ export function ConnectorsSection({ accountId }: { accountId: string }) {
     setError(undefined)
     try {
       const result = await muse.disconnectConnector(accountId, id)
+      if (!mounted.current) return
       setConfirmId(undefined)
       if (!result.ok) setError(result.message || desktopCopy("断开失败", "Disconnect failed"))
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusyId(undefined)
+      if (mounted.current) setBusyId(undefined)
     }
   }
 

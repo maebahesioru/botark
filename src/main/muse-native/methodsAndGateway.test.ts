@@ -1,6 +1,14 @@
 import { EventEmitter } from 'node:events'
-import { describe, expect, it, vi } from 'vitest'
-import { computeSessionPathFallback, extractRequiredMethodPath, MuseNativeGateway, requiresParamsEnvelope } from './gateway'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MuseChatChannel, streamChat } from './chat'
+import {
+  computeSessionPathFallback,
+  extractRequiredMethodPath,
+  HEARTBEAT_INTERVAL_MS,
+  HEARTBEAT_TIMEOUT_MS,
+  MuseNativeGateway,
+  requiresParamsEnvelope
+} from './gateway'
 import { MUSE_METHODS } from './methods'
 import { extractStartedSessionId } from './sessions'
 import { CipherState } from './noise'
@@ -352,6 +360,171 @@ describe('Muse gateway lifecycle and response framing', () => {
       expect(headers['User-Agent']).toBe(winUa)
       expect(headers['Sec-Ch-Ua-Platform']).toBe('"Windows"')
       expect(headers['Sec-Ch-Ua']).toBe('"Chromium";v="142", "Google Chrome";v="142", "Not-A.Brand";v="99"')
+    }
+  })
+})
+
+function wireHeartbeatGateway(gw: MuseNativeGateway) {
+  const wired = wireGateway(gw)
+  vi.spyOn(gw, 'connect').mockResolvedValue(undefined)
+  const pings: bigint[] = []
+  const requests: Array<{ path: string; streamId: bigint }> = []
+  const encrypt = wired.transport.encryptRequest.bind(wired.transport)
+  vi.spyOn(wired.transport, 'encryptRequest').mockImplementation((req) => {
+    const out = encrypt(req)
+    requests.push({ path: req.path, streamId: out.streamId })
+    if (req.path === '/api/ping') pings.push(out.streamId)
+    return out
+  })
+  const internals = gw as unknown as {
+    connection: AbortController
+    startHeartbeat: (signal: AbortSignal) => void
+  }
+  internals.startHeartbeat(internals.connection.signal)
+  return { ...wired, pings, requests }
+}
+
+describe('Muse gateway heartbeat tolerance (#223)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('pings every 20s and allows at least 60s without a response before timing out', () => {
+    expect(HEARTBEAT_INTERVAL_MS).toBe(20_000)
+    expect(HEARTBEAT_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000)
+  })
+
+  it('tolerates a pong delayed past 10s without closing before 60s of silence', async () => {
+    vi.useFakeTimers()
+    const gw = new MuseNativeGateway({ fetch: vi.fn(), keepAlive: true })
+    const { ws, frame, pings } = wireHeartbeatGateway(gw)
+    try {
+      await vi.advanceTimersByTimeAsync(50_000)
+      expect(pings.length).toBeGreaterThan(0)
+      expect(gw.phase).toBe('ready')
+      expect(ws.terminate).not.toHaveBeenCalled()
+
+      frame({ kind: 'response', streamId: pings.at(-1)!, status: 200, headers: [], endBody: true, body: Buffer.from('{"ok":true}') })
+      await vi.advanceTimersByTimeAsync(45_000)
+      expect(gw.phase).toBe('ready')
+      expect(ws.terminate).not.toHaveBeenCalled()
+    } finally {
+      gw.close()
+    }
+  })
+
+  it('closes with 4002 heartbeat timeout only after at least 60s without any response', async () => {
+    vi.useFakeTimers()
+    const gw = new MuseNativeGateway({ fetch: vi.fn(), keepAlive: true })
+    const { ws } = wireHeartbeatGateway(gw)
+    try {
+      await vi.advanceTimersByTimeAsync(59_999)
+      expect(gw.phase).toBe('ready')
+      expect(ws.terminate).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(gw.phase).toBe('reconnecting')
+      expect(gw.lastError).toContain('4002 heartbeat timeout')
+      expect(ws.terminate).toHaveBeenCalledOnce()
+    } finally {
+      gw.close()
+    }
+  })
+
+  it('resets the silence timer on normal pongs and inbound subscription traffic', async () => {
+    vi.useFakeTimers()
+    const gw = new MuseNativeGateway({ fetch: vi.fn(), keepAlive: true })
+    const { ws, frame, pings } = wireHeartbeatGateway(gw)
+    const onEvent = vi.fn()
+    try {
+      const sub = await gw.subscribe('chat.subscribe', {}, onEvent)
+      frame({ kind: 'response', streamId: 1n, status: 200, headers: [], endBody: false, body: Buffer.from('{"ok":true}\n') })
+      await expect(sub.ack).resolves.toEqual({ ok: true })
+
+      for (let round = 0; round < 5; round++) {
+        const seen = pings.length
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(pings.length).toBeGreaterThan(seen)
+        frame({ kind: 'response', streamId: pings.at(-1)!, status: 200, headers: [], endBody: true, body: Buffer.from('{"ok":true}') })
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      expect(gw.phase).toBe('ready')
+
+      await vi.advanceTimersByTimeAsync(45_000)
+      frame({
+        kind: 'bodyChunk', streamId: 1n, endBody: false,
+        data: Buffer.from('{"type":"event","event":"agent.status","payload":{"session_id":"s1","status":"idle"}}\n')
+      })
+      await vi.advanceTimersByTimeAsync(45_000)
+      expect(gw.phase).toBe('ready')
+      expect(ws.terminate).not.toHaveBeenCalled()
+    } finally {
+      gw.close()
+    }
+  })
+
+  it('still reconnects immediately on a websocket close without waiting for the heartbeat window', () => {
+    vi.useFakeTimers()
+    const gw = new MuseNativeGateway({ fetch: vi.fn(), keepAlive: true })
+    const { ws } = wireGateway(gw)
+    const internals = gw as unknown as {
+      connection: AbortController
+      startHeartbeat: (signal: AbortSignal) => void
+      onClose: (ws: unknown, code: number, reason: string) => void
+    }
+    internals.startHeartbeat(internals.connection.signal)
+    internals.onClose(ws, 1006, '')
+    expect(gw.phase).toBe('reconnecting')
+    expect(ws.terminate).toHaveBeenCalledOnce()
+    gw.close()
+  })
+
+  it('recovers an active chat turn across a heartbeat reconnect instead of failing it immediately', async () => {
+    vi.useFakeTimers()
+    const gw = new MuseNativeGateway({ fetch: vi.fn(), keepAlive: true })
+    const wired = wireHeartbeatGateway(gw)
+    const channel = new MuseChatChannel(gw)
+    const settled = vi.fn()
+    try {
+      const turn = streamChat(gw, channel, {
+        text: 'hello', nodeId: 'dev', sessionId: 'sess_1'
+      }, vi.fn(), { settleMs: 5, timeoutMs: 600_000, recoverMs: 120_000 }).then((res) => {
+        settled()
+        return res
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      wired.frame({ kind: 'response', streamId: 1n, status: 200, headers: [], endBody: false, body: Buffer.from('{"ok":true}\n') })
+      await vi.advanceTimersByTimeAsync(0)
+      wired.frame({
+        kind: 'response', streamId: 2n, status: 200, headers: [], endBody: true,
+        body: Buffer.from('{"session_id":"sess_1","message_id":"usr_1"}\n')
+      })
+      await vi.advanceTimersByTimeAsync(0)
+
+      await vi.advanceTimersByTimeAsync(45_000)
+      expect(gw.phase).toBe('ready')
+      expect(settled).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(gw.phase).toBe('reconnecting')
+      expect(settled).not.toHaveBeenCalled()
+
+      const rewired = wireGateway(gw)
+      gw.emit('phase', 'ready', null)
+      await vi.advanceTimersByTimeAsync(0)
+      rewired.frame({ kind: 'response', streamId: 1n, status: 200, headers: [], endBody: false, body: Buffer.from('{"ok":true}\n') })
+      await vi.advanceTimersByTimeAsync(0)
+      rewired.frame({
+        kind: 'bodyChunk', streamId: 1n, endBody: false,
+        data: Buffer.from('{"type":"event","event":"delta.message_done","seq":1,"payload":{"session_id":"sess_1","message_id":"bot_1","status":"completed","display_text":"Recovered"}}\n')
+      })
+      await vi.advanceTimersByTimeAsync(500)
+      rewired.frame({ kind: 'response', streamId: 2n, status: 200, headers: [], endBody: true, body: Buffer.from('{"events":[]}') })
+      await vi.advanceTimersByTimeAsync(0)
+      await expect(turn).resolves.toMatchObject({ text: 'Recovered' })
+    } finally {
+      channel.stop()
+      gw.close()
     }
   })
 })

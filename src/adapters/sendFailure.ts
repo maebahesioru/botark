@@ -3,6 +3,14 @@ import { AdapterError, type ConnectionStatus } from './types'
 const AUTH_FAILURE_RE =
   /(?:^\s*|\bHTTP(?:\/\d(?:\.\d)?)?\s+)(?:401|403)\b|\b(?:unauthori[sz]ed|unauthenticated|forbidden|not signed in|sign in (?:first|again)|log ?in again|session (?:has )?expired|token (?:has )?expired|invalid[_ ]token|refresh token (?:is )?(?:invalid|expired))\b/i
 const TRANSIENT_ERROR_CODES = new Set(['network', 'timeout', 'ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EAI_AGAIN', 'ENOTFOUND'])
+const ELECTRON_IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+':\s*(?:[A-Za-z0-9_]*Error:\s*)*/i
+const SUPERSEDED_TURN_RE = /\bmuse turn superseded\b/i
+
+/** True when an older turn was aborted locally because a newer send took over the account. */
+export function isSupersededTurnError(error: unknown): boolean {
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  return SUPERSEDED_TURN_RE.test(raw.replace(ELECTRON_IPC_ERROR_PREFIX, ''))
+}
 
 /**
  * Account status after a send failed. Only a sign-in problem should flip the

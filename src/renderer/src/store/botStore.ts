@@ -19,8 +19,8 @@ import {
 } from './botNaming'
 import {
   ATTACHMENTS_LOST_TEXT, clearNoReplyFlag, createDeliveryAttempts, deliveryAfterError,
-  formatDeliveryError, hasLostAttachments, sanitizePersisted, SEND_HARD_TIMEOUT_MS, SEND_STILL_PENDING_TEXT,
-  SEND_TIMEOUT_TEXT, SendTimeoutError, withTimeout
+  formatDeliveryError, hasLostAttachments, isSupersededTurnError, sanitizePersisted, SEND_HARD_TIMEOUT_MS,
+  SEND_STILL_PENDING_TEXT, SEND_TIMEOUT_TEXT, SendTimeoutError, withTimeout
 } from './delivery'
 import { createShardedWorkspaceStorage } from './workspaceStorage'
 import {
@@ -226,7 +226,7 @@ export interface BotHubState {
   /** Create a bot (and any new accounts/group), select it, and connect its accounts. */
   addBot: (input: NewBotInput) => string
   addAccountsToBot: (botId: string, drafts: AccountDraft[]) => void
-  renameBot: (botId: string, name: string) => void
+  renameBot: (botId: string, name: string, opts?: { lock?: boolean }) => void
   setBotAvatar: (botId: string, avatar: string | undefined) => void
   setBotCharacter: (botId: string, character: { shape?: string; color?: string }) => void
   /** Delete a bot; accounts no other bot uses are signed out and dropped. */
@@ -1043,6 +1043,8 @@ function forwardHydratedSpontaneousMessages(botId: string, before: ChatMessage[]
         updateMessage(botId, messageId, deliveryAfterError(accepted, 'no-reply', error.message || NO_REPLY_TEXT))
       } else if (late && !accepted) {
         updateMessage(botId, messageId, { delivery: 'no-reply', error: SEND_TIMEOUT_TEXT })
+      } else if (isSupersededTurnError(error)) {
+        updateMessage(botId, messageId, { delivery: 'superseded', error: undefined })
       } else {
         updateMessage(botId, messageId, deliveryAfterError(accepted, 'other', errorMessage(error)))
       }
@@ -1495,7 +1497,7 @@ function forwardHydratedSpontaneousMessages(botId: string, before: ChatMessage[]
       for (const id of newIds) if (accounts[id]?.status === 'offline') void get().connectAccount(id)
     },
 
-    renameBot: (botId, name) => {
+    renameBot: (botId, name, opts) => {
       const trimmed = name.trim()
       if (trimmed) patchBot(botId, () => ({ name: trimmed, nameLocked: true }))
     },
@@ -1871,7 +1873,9 @@ function forwardHydratedSpontaneousMessages(botId: string, before: ChatMessage[]
       } catch (error) {
         // Unlock the chips so the user can pick again; keep the reason visible.
         markChosen(undefined)
-        updateMessage(botId, optId, { delivery: 'failed', error: errorMessage(error) })
+        updateMessage(botId, optId, isSupersededTurnError(error)
+          ? { delivery: 'superseded', error: undefined }
+          : { delivery: 'failed', error: errorMessage(error) })
       }
     },
 

@@ -5,6 +5,7 @@ import type { GrokMainEvent } from '@shared/ipc'
 import type { Bot } from '@/types'
 import { buildRoomJson } from '@/lib/conversationExport'
 import { useBotStore } from '@/store/botStore'
+import { collectLiveRuns } from '@/workspace/liveRunsModel'
 import { mentions, roomMarkdown, splitMentionSegments, stripFinalPrefix, supportsCollabRooms, turnPrompt, type CollabRoom, type RoomMember } from './model'
 import {
   addMemberToRoom,
@@ -619,6 +620,67 @@ it('lets another account take over while an interrupted member is still preparin
   }
   expect(respond).toHaveBeenCalledTimes(2)
   expect(useRooms.getState().rooms[0]?.members[1]?.sessionId).toBeUndefined()
+})
+
+it('treats a Muse room turn superseded by a newer account turn as neutral without a room failure notice', async () => {
+  fixture('manual', async () => {
+    throw new Error("Error invoking remote method 'bothub:muse:rpc': Error: Muse turn superseded")
+  }, 8, [{ ...members[0]!, platform: 'meta-muse', sessionId: 'muse-room-session' }])
+  await submitBrief('room', '@Muse first question')
+  const state = useRooms.getState()
+  expect(state.errors.room).toBeUndefined()
+  expect(state.speakers.room).toBeUndefined()
+  expect(state.rooms[0]?.messages.some((m) => m.notice)).toBe(false)
+  const runs = collectLiveRuns({
+    bots: useBotStore.getState().bots,
+    accounts: {},
+    messages: {},
+    typing: {},
+    activity: {},
+    rooms: state.rooms,
+    roomErrors: state.errors,
+    speakers: state.speakers,
+    turnProgress: state.turnProgress,
+    liveReplies: state.liveReplies
+  })
+  expect(runs).toEqual([])
+})
+
+it('supersedes an in-flight Muse room turn cleanly when a newer brief arrives without double-sending', async () => {
+  let rejectFirst!: (err: unknown) => void
+  const calls: string[] = []
+  let emit!: (msg: IncomingMessage) => void
+  const roster: RoomMember[] = [{ ...members[0]!, platform: 'meta-muse', sessionId: 'muse-room-session' }]
+  fixture('manual', async () => 'unused', 8, roster)
+  vi.spyOn(adapterRegistry, 'get').mockReturnValue({
+    getStatus: () => 'online',
+    onMessage: (listener: typeof emit) => { emit = listener; return () => {} },
+    sendMessage: (m: OutgoingMessage): Promise<SendReceipt> => {
+      calls.push(m.text)
+      if (calls.length === 1) {
+        return new Promise<SendReceipt>((_resolve, reject) => {
+          rejectFirst = reject
+          m.signal?.addEventListener('abort', () => reject(new Error('Muse turn superseded')), { once: true })
+        })
+      }
+      emit({ id: 'r2', conversationId: m.conversationId, accountId: m.accountId, text: 'Follow-up answer', createdAt: 2 })
+      return Promise.resolve({ messageId: 'receipt-2', acceptedAt: 2, sessionId: 'muse-room-session' })
+    }
+  } as unknown as PlatformAdapter)
+
+  const first = submitBrief('room', '@Muse first question')
+  await vi.waitFor(() => expect(calls).toHaveLength(1))
+  const second = submitBrief('room', '@Muse newer question')
+  rejectFirst(new Error('Muse turn superseded'))
+  await Promise.all([first, second])
+
+  expect(calls).toHaveLength(2)
+  expect(calls[0]).toContain('first question')
+  expect(calls[1]).toContain('newer question')
+  const state = useRooms.getState()
+  expect(state.errors.room).toBeUndefined()
+  expect(state.speakers.room).toBeUndefined()
+  expect(state.rooms[0]?.messages.some((m) => m.notice)).toBe(false)
 })
 
 it('leaves delegated [FINAL] messages as drafts and exports the selected historical final', async () => {

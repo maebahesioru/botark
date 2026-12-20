@@ -12,6 +12,7 @@ import { useBotStore } from '@/store/botStore'
 import type { Bot, BotAccount } from '@/types'
 import { t } from '@/lib/i18n'
 import {
+  attachmentLimitMb,
   createAttachmentDraft,
   formatUnsupportedAttachmentReason,
   type DraftAttachment,
@@ -254,14 +255,17 @@ export function Composer({ bot, account, typing = false, onSend, onCancel, onCon
     persistDraft(textRef.current, next)
   }, (): UnsupportedAttachmentReason | undefined => {
     const platformId = platformIdRef.current
-    return platformId === 'gemini-web' || platformId === 'orca' ? platformId : undefined
-  }, attachmentsRef.current))
+    return platformId === 'orca' ? platformId : undefined
+  }, attachmentsRef.current, () => platformIdRef.current))
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
     }
   }, [])
+  useEffect(() => {
+    void draft.revalidate()
+  }, [bot.platformId, draft])
   const [dragging, setDragging] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -387,7 +391,7 @@ export function Composer({ bot, account, typing = false, onSend, onCancel, onCon
                 const detail = {
                   reading: t('Reading attachment…'),
                   ready: formatBytes(file.size),
-                  'too-large': t('File exceeds {limit} MB', { limit: image ? 20 : 50 }),
+                  'too-large': t('File exceeds {limit} MB', { limit: attachmentLimitMb(bot.platformId, file.mimeType) }),
                   empty: t('Empty file'),
                   'read-failed': t('Could not read file'),
                   unsupported: formatUnsupportedAttachmentReason(reason)

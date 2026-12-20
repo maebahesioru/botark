@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AdapterEvent, MuseOptionWidget } from '../types'
 import { MuseAdapter } from './adapter'
 
 describe('MuseAdapter approvals', () => {
   const originalWindow = (globalThis as { window?: unknown }).window
   let rpcMock: ReturnType<typeof vi.fn>
   let openHttpsMock: ReturnType<typeof vi.fn>
+  let selectOptionMock: ReturnType<typeof vi.fn>
   let mainEventListener: ((e: unknown) => void) | undefined
 
   beforeEach(() => {
     rpcMock = vi.fn()
     openHttpsMock = vi.fn().mockResolvedValue(undefined)
+    selectOptionMock = vi.fn()
     mainEventListener = undefined
     ;(globalThis as { window?: unknown }).window = {
       electron: {
@@ -27,7 +30,8 @@ describe('MuseAdapter approvals', () => {
             pendingApprovals: 0
           }),
           rpc: rpcMock,
-          openHttps: openHttpsMock
+          openHttps: openHttpsMock,
+          selectOption: selectOptionMock
         }
       }
     }
@@ -141,6 +145,33 @@ describe('MuseAdapter approvals', () => {
       params: {}
     })
     expect(mainEventListener).toBeTypeOf('function')
+  })
+
+  it('coalesces concurrent decideApproval calls per accountId:approvalId so only one Sentinel decide RPC is sent', async () => {
+    const adapter = new MuseAdapter()
+    await adapter.ensureSession('acc_1')
+    rpcMock.mockResolvedValueOnce({
+      pending_approvals: [
+        { approval_id: 'appr_concurrent', status: 'pending', decision_options: ['allow_once', 'deny'] }
+      ]
+    })
+    await adapter.listApprovals('acc_1')
+    rpcMock.mockClear()
+
+    const decideResolvers: Array<(value: unknown) => void> = []
+    rpcMock.mockImplementation((req: { method: string }) => {
+      if (req.method === 'egress.approval.decide') {
+        return new Promise((resolve) => { decideResolvers.push(resolve) })
+      }
+      return Promise.resolve({ pending_approvals: [] })
+    })
+    const first = adapter.decideApproval('acc_1', 'appr_concurrent', 'allow_once')
+    const duplicate = adapter.decideApproval('acc_1', 'appr_concurrent', 'allow_once')
+    decideResolvers.forEach((resolve) => resolve({ ok: true }))
+    await Promise.all([first, duplicate])
+
+    const decideCalls = rpcMock.mock.calls.filter(([req]) => req.method === 'egress.approval.decide')
+    expect(decideCalls).toHaveLength(1)
   })
 
   it('ignores superseded approval reads and never resurrects terminal approvals for that account', async () => {
@@ -299,5 +330,81 @@ describe('MuseAdapter approvals', () => {
     }
     expect(lastStatus.accountId).toBe('acc_2')
     expect(lastStatus.detail).toContain('同一个 Muse 账号')
+  })
+
+  const widget: MuseOptionWidget = {
+    kind: 'option', widgetId: 'w1', baseVersion: 1, options: ['Option A', 'Option B'], buttonStyle: 'dotted_lines'
+  }
+  const optionArgs = { accountId: 'acc_1', conversationId: 'bot', hostMessageId: 'm1', widget, selectedText: 'Option A', optionIndex: 0 }
+
+  it('does not flip account to error or clear typing for a follow-up send when an option turn is superseded', async () => {
+    const adapter = new MuseAdapter()
+    await adapter.ensureSession('acc_1')
+    const events: AdapterEvent[] = []
+    adapter.subscribe((event) => events.push(event))
+
+    let rejectOption!: (err: unknown) => void
+    let resolveSend!: (value: unknown) => void
+    selectOptionMock.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectOption = reject }))
+    rpcMock.mockImplementation((req: { method: string }) => req.method === 'chat.stream'
+      ? new Promise((resolve) => { resolveSend = resolve })
+      : Promise.resolve({ pending: [] }))
+
+    const picking = adapter.selectOptionWidget(optionArgs)
+    expect(adapter.getStatus('acc_1')).toBe('busy')
+    const sending = adapter.sendMessage({ accountId: 'acc_1', conversationId: 'bot', text: 'follow-up' })
+    await vi.waitFor(() => expect(rpcMock).toHaveBeenCalledWith(expect.objectContaining({ method: 'chat.stream' })))
+
+    rejectOption(new Error("Error invoking remote method 'bothub:muse:select-option': Error: Muse turn superseded"))
+    await expect(picking).rejects.toThrow('Muse turn superseded')
+
+    expect(adapter.getStatus('acc_1')).toBe('busy')
+    expect(events.some((e) => e.type === 'status' && e.status === 'error')).toBe(false)
+    expect(events.some((e) => e.type === 'typing' && !e.isTyping)).toBe(false)
+
+    mainEventListener?.({ type: 'stream', accountId: 'acc_1', conversationId: 'bot', messageId: 'r1', done: true, text: 'answer' })
+    resolveSend({ text: 'answer' })
+    await expect(sending).resolves.toMatchObject({ messageId: expect.any(String) })
+    expect(adapter.getStatus('acc_1')).toBe('online')
+  })
+
+  it('does not flip account to error or clear typing when a newer option click supersedes an earlier option turn', async () => {
+    const adapter = new MuseAdapter()
+    await adapter.ensureSession('acc_1')
+    const events: AdapterEvent[] = []
+    adapter.subscribe((event) => events.push(event))
+
+    let rejectFirst!: (err: unknown) => void
+    let resolveSecond!: (value: unknown) => void
+    selectOptionMock
+      .mockReturnValueOnce(new Promise((_resolve, reject) => { rejectFirst = reject }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve }))
+
+    const first = adapter.selectOptionWidget(optionArgs)
+    const second = adapter.selectOptionWidget({ ...optionArgs, hostMessageId: 'm2', selectedText: 'Option B', optionIndex: 1 })
+    rejectFirst(new Error('Muse turn superseded'))
+    await expect(first).rejects.toThrow('Muse turn superseded')
+
+    expect(adapter.getStatus('acc_1')).toBe('busy')
+    expect(events.some((e) => e.type === 'status' && e.status === 'error')).toBe(false)
+    expect(events.some((e) => e.type === 'typing' && !e.isTyping)).toBe(false)
+
+    resolveSecond({ text: 'done' })
+    await expect(second).resolves.toBeUndefined()
+    expect(adapter.getStatus('acc_1')).toBe('online')
+  })
+
+  it('settles superseded or transient option failures to online instead of error when no newer turn owns the account', async () => {
+    const adapter = new MuseAdapter()
+    await adapter.ensureSession('acc_1')
+    selectOptionMock
+      .mockRejectedValueOnce(new Error('Muse turn superseded'))
+      .mockRejectedValueOnce(new Error('HTTP 502 Bad Gateway'))
+
+    await expect(adapter.selectOptionWidget(optionArgs)).rejects.toThrow('Muse turn superseded')
+    expect(adapter.getStatus('acc_1')).toBe('online')
+
+    await expect(adapter.selectOptionWidget(optionArgs)).rejects.toThrow('HTTP 502 Bad Gateway')
+    expect(adapter.getStatus('acc_1')).toBe('online')
   })
 })

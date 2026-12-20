@@ -130,12 +130,14 @@ export function ProxyPoolSection({
   const [testingIds, setTestingIds] = useState<Set<string>>(() => new Set())
   const [testingAll, setTestingAll] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  const mutating = useRef(false)
 
   useLayoutEffect(() => {
     setRawProxyText('')
     setTestResults({})
     setTestingIds(new Set())
     setTestingAll(false)
+    mutating.current = false
   }, [credentialRevision])
 
   if (!active) return null
@@ -246,24 +248,45 @@ export function ProxyPoolSection({
 
   const handleRemovePoolItem = async (id: string) => {
     const muse = getBridge()?.muse
-    if (!muse?.removeProxyPoolItem) return
-    const next = await muse.removeProxyPoolItem(id)
-    setPool(next)
-    setTestResults((prev) => {
-      if (!(id in prev)) return prev
-      const copy = { ...prev }
-      delete copy[id]
-      return copy
-    })
+    if (!muse?.removeProxyPoolItem || busy || testingAll || mutating.current) return
+    mutating.current = true
+    setBusy(true)
+    setError(undefined)
+    try {
+      const next = await muse.removeProxyPoolItem(id)
+      setPool(next)
+      setTestResults((prev) => {
+        if (!(id in prev)) return prev
+        const copy = { ...prev }
+        delete copy[id]
+        return copy
+      })
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      mutating.current = false
+      setBusy(false)
+    }
   }
 
   const handleClearPool = async () => {
     const muse = getBridge()?.muse
-    if (!muse?.clearProxyPool) return
-    const next = await muse.clearProxyPool()
-    setPool(next)
-    setTestResults({})
-    setHint(desktopCopy("已清空代理池", "Cleared the proxy pool."))
+    if (!muse?.clearProxyPool || busy || testingAll || mutating.current) return
+    mutating.current = true
+    setBusy(true)
+    setError(undefined)
+    setHint(undefined)
+    try {
+      const next = await muse.clearProxyPool()
+      setPool(next)
+      setTestResults({})
+      setHint(desktopCopy("已清空代理池", "Cleared the proxy pool."))
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      mutating.current = false
+      setBusy(false)
+    }
   }
 
   return (
@@ -450,8 +473,9 @@ export function ProxyPoolSection({
                     )}
                     <button
                       type="button"
+                      disabled={busy || testingAll || isTestingItem}
                       onClick={() => void handleRemovePoolItem(item.id)}
-                      className="rounded p-1 text-ink-muted hover:bg-hover hover:text-status-error"
+                      className="rounded p-1 text-ink-muted hover:bg-hover hover:text-status-error disabled:opacity-40"
                       title={desktopCopy("移除代理", "Remove Proxy")}
                     >
                       <Trash2 className="size-3.5" />

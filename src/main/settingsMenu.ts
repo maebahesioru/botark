@@ -23,7 +23,9 @@ export function settingsMenuTemplate(
                 ? 'Ajustes…'
                 : displayLocale === 'ko'
                   ? '설정…'
-                  : 'Settings…',
+                  : displayLocale === 'ca'
+                    ? 'Configuració…'
+                    : 'Settings…',
           accelerator: 'Command+,',
           click: openSettings
         },

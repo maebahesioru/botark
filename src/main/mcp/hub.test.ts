@@ -52,7 +52,7 @@ vi.mock('../hermes/hermesStore', () => ({
   })
 }))
 
-import { registerWorkspaceIpc, stopWorkspaces } from './hub'
+import { onWorkspaceRootChanged, registerWorkspaceIpc, stopWorkspaces } from './hub'
 import { getMcpRegistryPath } from './mcpStore'
 import { dsBotServer } from '@shared/dsBotMcp'
 
@@ -451,6 +451,39 @@ describe('workspace MCP hub', () => {
       await request('room', { op: 'upsert', autoStart: true, server: dsBotServer(port, 'fixture', 'scope') })
       await request('room', { op: 'stop', server: 'ds-bot' })
       expect(deleted).toHaveBeenCalledOnce()
+    } finally {
+      await mcp.close()
+      http.closeAllConnections()
+      await new Promise<void>((resolve) => http.close(() => resolve()))
+    }
+  })
+
+  it('notifies workspace-root listeners before awaiting slow server shutdown on dispose', async () => {
+    const mcp = new Server({ name: 'Stalled dispose', version: '1' }, { capabilities: {} })
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => 'stalled-dispose',
+      enableJsonResponse: true
+    })
+    await mcp.connect(transport)
+    const http = createServer((req, res) => {
+      if (req.method === 'DELETE') return
+      void transport.handleRequest(req, res)
+    })
+    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+    try {
+      const port = (http.address() as { port: number }).port
+      await request('room', { op: 'upsert', autoStart: true, server: dsBotServer(port, 'disposing-fixture', 'scope') })
+      const events: string[] = []
+      const off = onWorkspaceRootChanged((scopeId) => events.push(scopeId))
+      let settled = false
+      const disposing = request('room', { op: 'dispose' }).then(() => { settled = true })
+      try {
+        await vi.waitFor(() => expect(events).toContain('room'), { timeout: 500 })
+        expect(settled).toBe(false)
+      } finally {
+        await disposing
+        off()
+      }
     } finally {
       await mcp.close()
       http.closeAllConnections()

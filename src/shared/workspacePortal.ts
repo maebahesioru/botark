@@ -33,6 +33,7 @@ export type PortalRequest =
   | { op: 'status'; scope: string }
   | { op: 'open'; scope: string }
   | { op: 'close'; scope: string }
+  | { op: 'forget'; scope: string }
 
 export interface PortalState {
   scope?: string
@@ -45,6 +46,8 @@ export interface PortalState {
   running: boolean
   /** Epoch ms when the portal will auto-close if idle. */
   expiresAt?: number
+  /** Remembered "Always publish / Always don’t publish" choice for this folder, if any. */
+  remembered?: boolean
   tools: PortalToolSummary[]
   error?: string
 }

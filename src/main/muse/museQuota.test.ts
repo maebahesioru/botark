@@ -535,4 +535,84 @@ describe('MuseSessionManager quota refresh across isolated partitions', () => {
     expect(snap.success).toBe(true)
     expect(snap.subscription?.usage.percentUsed).toBe(27)
   })
+
+  it('times out a stalled response body after headers instead of wedging session.quotaRead forever', async () => {
+    vi.useFakeTimers()
+    try {
+      const acc = 'acc_stalled_body'
+      const ses = h.getSession(partitionForAccount(acc))
+      h.state.backends.set('stalled-secret', backend({ percentUsed: 63 }))
+      await ses.cookies.set(hatch('stalled-secret'))
+
+      const originalFetch = ses.fetch.getMockImplementation()!
+      let stall = true
+      ses.fetch.mockImplementation(((url: string, init?: RequestInit) => {
+        if (stall && init?.method === 'POST') {
+          return Promise.resolve(
+            new Response(new ReadableStream<Uint8Array>({ start() {} }), {
+              status: 200,
+              headers: { 'content-type': 'text/x-component' }
+            })
+          )
+        }
+        return originalFetch(url, init)
+      }) as typeof ses.fetch)
+
+      const pending = manager.refreshQuota(acc)
+      for (let i = 0; i < 20; i++) await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(30_000)
+      const timedOut = await pending
+      expect(timedOut.success).toBe(false)
+      expect(timedOut.errorCode).toBe('timeout')
+
+      stall = false
+      const recovered = await manager.refreshQuota(acc)
+      expect(recovered.success).toBe(true)
+      expect(recovered.subscription?.usage.percentUsed).toBe(63)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('clears quotaReadChunkHead alongside quotaRead when a proxy update pauses the account', async () => {
+    const acc = 'acc_pause_chunk_head'
+    const ses = h.getSession(partitionForAccount(acc))
+    const lazyUrl = 'https://muse.ai/_next/static/immutable/chunks/pause-settings.js'
+    h.state.backends.set('pause-secret', backend({ lazyChunkUrl: lazyUrl, observedActionId: 'd'.repeat(42) }))
+    await ses.cookies.set(hatch('pause-secret'))
+    await manager.ensure('bot_pause', acc)
+    ses.completedListener!({ url: lazyUrl, statusCode: 200 })
+
+    const originalFetch = ses.fetch.getMockImplementation()!
+    let blockPost = true
+    ses.fetch.mockImplementation(((url: string, init?: RequestInit) => {
+      if (blockPost && init?.method === 'POST' && new Headers(init.headers).get('Next-Action') === 'd'.repeat(42)) {
+        blockPost = false
+        return neverResolvingFetch(init.signal)
+      }
+      return originalFetch(url, init)
+    }) as typeof ses.fetch)
+
+    const pending = manager.refreshQuota(acc)
+    await vi.waitFor(() => expect(blockPost).toBe(false))
+    const internal = manager as unknown as {
+      sessions: Map<string, { quotaRead?: Promise<unknown>; quotaReadChunkHead?: string }>
+    }
+    expect(internal.sessions.get(acc)?.quotaReadChunkHead).toBe(lazyUrl)
+
+    let resume: (() => void) | undefined
+    try {
+      resume = manager.pauseAccountProxy(acc)
+      expect(internal.sessions.get(acc)?.quotaRead).toBeUndefined()
+      expect(internal.sessions.get(acc)?.quotaReadChunkHead).toBeUndefined()
+      resume()
+      resume = undefined
+
+      const snap = await pending
+      expect(snap.success).toBe(true)
+    } finally {
+      resume?.()
+      await pending.catch(() => undefined)
+    }
+  })
 })

@@ -202,6 +202,13 @@ export function greetingPeriodForHour(hour: number): GreetingPeriod {
 export function formatRelativeTime(at: number, now: number, locale: DisplayLocale): string {
   if (!Number.isFinite(at) || at <= 0) return ''
   const diff = Math.max(0, now - at)
+  if (locale === 'ca') {
+    if (diff < 45_000) return 'Ara mateix'
+    if (diff < HOUR_MS) return `Fa ${Math.floor(diff / MINUTE_MS)} min`
+    if (diff < DAY_MS) return `Fa ${Math.floor(diff / HOUR_MS)} h`
+    if (diff < 7 * DAY_MS) return `Fa ${Math.floor(diff / DAY_MS)} d`
+    return new Intl.DateTimeFormat('ca', { day: 'numeric', month: 'short' }).format(at)
+  }
   if (diff < 45_000) return locale === 'zh' ? '刚刚' : locale === 'ja' ? 'たった今' : locale === 'es' ? 'ahora mismo' : locale === 'ko' ? '방금' : 'just now'
   if (diff < HOUR_MS) {
     const minutes = Math.floor(diff / MINUTE_MS)
@@ -347,9 +354,11 @@ export function isPrimaryApprovalOption(option: MuseApprovalOption, index: numbe
 
 export function needsYouDisplayTitle(item: NeedsYouItem, locale: DisplayLocale): string {
   if (item.kind === 'failed') {
+    if (locale === 'ca') return 'No s’ha enviat el missatge'
     return locale === 'zh' ? '消息未发送' : locale === 'ja' ? 'メッセージが送信されませんでした' : locale === 'es' ? 'Mensaje no enviado' : locale === 'ko' ? '메시지를 보내지 못했어요' : 'Message not sent'
   }
   if (item.kind === 'no-reply') {
+    if (locale === 'ca') return 'S’ha lliurat, però no hi ha hagut resposta'
     return locale === 'zh' ? '已送达，但没有收到回复' : locale === 'ja' ? '送信済みですが返信がありません' : locale === 'es' ? 'Entregado, pero sin respuesta' : locale === 'ko' ? '전달됐지만 답장이 없어요' : 'Delivered, but no reply'
   }
   return item.title
@@ -370,6 +379,12 @@ export function formatCanvasSummaryLine(summary: CanvasSummary, locale: DisplayL
   }
   if (locale === 'ko') {
     return `${summary.needsYouCount}건 확인 필요 · ${summary.workingCount}건 진행 중 · ${summary.artifactCount}개 결과물`
+  }
+  if (locale === 'ca') {
+    const needs = summary.needsYouCount === 1 ? '1 pendent de tu' : `${summary.needsYouCount} pendents de tu`
+    const working = `${summary.workingCount} en curs`
+    const artifacts = summary.artifactCount === 1 ? '1 artefacte' : `${summary.artifactCount} artefactes`
+    return `${needs} · ${working} · ${artifacts}`
   }
   const needs = summary.needsYouCount === 1 ? '1 needs you' : `${summary.needsYouCount} need you`
   const working = summary.workingCount === 1 ? '1 working' : `${summary.workingCount} working`

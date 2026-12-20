@@ -21,8 +21,9 @@ import { NoisePayloadTooLargeError, NoiseTransport, type InboundFrame, type Serv
 const NOISE_URL = 'wss://hatch.metaaivm.com/v1/noise'
 const APP_ID = 'hatch-web'
 const HANDSHAKE_TIMEOUT_MS = 10_000
-const HEARTBEAT_INTERVAL_MS = 30_000
-const HEARTBEAT_TIMEOUT_MS = 10_000
+export const HEARTBEAT_INTERVAL_MS = 20_000
+/** Minimum silence (no pong or inbound frame) before closing with 4002. */
+export const HEARTBEAT_TIMEOUT_MS = 60_000
 
 export type GatewayPhase = 'idle' | 'credentials' | 'connecting' | 'handshake' | 'ready' | 'reconnecting' | 'error'
 
@@ -231,6 +232,8 @@ export class MuseNativeGateway extends EventEmitter {
   private bodyMethodOverrides = new Map<string, string>()
   private bodyParamsEnvelopeOverrides = new Set<string>()
   private heartbeat: ReturnType<typeof setInterval> | null = null
+  private heartbeatPing: Promise<unknown> | null = null
+  private lastHeartbeatResponseAt = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private attempt = 0
   private trusted = false
@@ -497,6 +500,7 @@ export class MuseNativeGateway extends EventEmitter {
       return
     }
     if (!frame) return
+    this.lastHeartbeatResponseAt = Date.now()
     if (process.env['BOTHUB_MUSE_NATIVE_TRACE'] === '1') {
       const size = frame.kind === 'response' ? frame.body.length : frame.kind === 'bodyChunk' ? frame.data.length : 0
       const end = frame.kind === 'reset' ? true : frame.endBody
@@ -930,17 +934,34 @@ export class MuseNativeGateway extends EventEmitter {
 
   private startHeartbeat(signal: AbortSignal): void {
     this.stopHeartbeat()
+    this.lastHeartbeatResponseAt = Date.now()
     this.heartbeat = setInterval(() => {
       if (signal.aborted || !this.isReady()) return
-      this.request('connection.ping', { presence: 'visible' }, HEARTBEAT_TIMEOUT_MS).catch((e) => {
-        if (!signal.aborted && e instanceof MuseGatewayError && e.code === 'timeout') this.hardClose(4002, 'heartbeat timeout')
-      })
+      const silentMs = Date.now() - this.lastHeartbeatResponseAt
+      if (silentMs >= HEARTBEAT_TIMEOUT_MS) {
+        this.hardClose(4002, 'heartbeat timeout')
+        return
+      }
+      if (this.heartbeatPing) return
+      const pingTimeoutMs = Math.min(HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS - silentMs)
+      const ping = this.request('connection.ping', { presence: 'visible' }, pingTimeoutMs)
+        .catch((e) => {
+          if (!signal.aborted && e instanceof MuseGatewayError && e.code === 'timeout' &&
+              Date.now() - this.lastHeartbeatResponseAt >= HEARTBEAT_TIMEOUT_MS) {
+            this.hardClose(4002, 'heartbeat timeout')
+          }
+        })
+        .finally(() => {
+          if (this.heartbeatPing === ping) this.heartbeatPing = null
+        })
+      this.heartbeatPing = ping
     }, HEARTBEAT_INTERVAL_MS)
   }
 
   private stopHeartbeat(): void {
     if (this.heartbeat) clearInterval(this.heartbeat)
     this.heartbeat = null
+    this.heartbeatPing = null
   }
 
   private hardClose(code: number, reason: string): void {

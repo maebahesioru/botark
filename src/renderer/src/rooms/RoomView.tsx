@@ -1,4 +1,5 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
+import { roomDisplayTitle } from './roomTitle'
 import { usePromptSlashMenu } from '@/components/chat/PromptSlashMenu'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { getPlatform } from '@adapters/platforms'
@@ -57,6 +58,7 @@ import {
   splitMentionSegments,
   stripFinalPrefix,
   supportsCollabRooms,
+  visibleRoomMessages,
   type CollabRoom,
   type RoomMember,
   type RoomMessage,
@@ -703,6 +705,7 @@ export function RoomView({ id }: { id: string }) {
   const progress = useRooms((s) => s.turnProgress[id])
   const error = useRooms((s) => s.errors[id])
   const audience = useRooms((s) => s.externalAudiences[id])
+  const visibleMessages = useMemo(() => visibleRoomMessages(room?.messages ?? []), [room?.messages])
 
   const bots = useBotStore((s) => s.bots)
   const infoOpen = useBotStore((s) => s.infoPanelOpen)
@@ -925,7 +928,7 @@ export function RoomView({ id }: { id: string }) {
           data-capsule
           onClick={toggleInfoPanel}
           aria-expanded={infoOpen}
-          title={`${room.title} · ${room.members.map((m) => m.name).join(' · ')}`}
+          title={`${roomDisplayTitle(room)} · ${room.members.map((m) => m.name).join(' · ')}`}
           className={cn(
             'no-drag group press flex h-10 max-w-[min(420px,50%)] min-w-0 items-center gap-2 rounded-full pr-3.5 pl-2',
             'border-[0.5px] border-line-strong bg-main shadow-float hover:bg-surface'
@@ -938,7 +941,7 @@ export function RoomView({ id }: { id: string }) {
             ringClassName="ring-main"
           />
           <h1 className="min-w-0 truncate text-[14px] leading-[18px] font-medium text-ink">
-            {room.title}
+            {roomDisplayTitle(room)}
           </h1>
           <ChevronRight
             aria-hidden
@@ -1016,12 +1019,12 @@ export function RoomView({ id }: { id: string }) {
       )}
 
       {/* Main Timeline or Quiet Empty Stage */}
-      {room.messages.length === 0 && !speaker ? (
+      {visibleMessages.length === 0 && !speaker ? (
         <div className="flex min-h-0 flex-1 animate-veil-in flex-col items-center justify-center gap-5 px-8 pb-6 text-center">
           <div className="flex flex-col items-center gap-3">
             <RoomAvatarCluster members={room.members} size="lg" ringClassName="ring-main" />
             <h2 className="text-[17px] leading-6 font-medium tracking-tight text-ink">
-              {room.title}
+              {roomDisplayTitle(room)}
             </h2>
           </div>
 
@@ -1191,7 +1194,7 @@ export function RoomView({ id }: { id: string }) {
                     ? desktopCopy("当前为手动 @ 模式，输入 @ 成员名点名回复…", "Manual mode: @mention a member to get a reply…")
                     : desktopCopy("发消息，或输入 @ 点名接力…", "Send a message or @mention a member…")
                 }
-                aria-label={desktopCopy("发消息到 {0}", "Message {0}", [(room.title)])}
+                aria-label={desktopCopy("发消息到 {0}", "Message {0}", [(roomDisplayTitle(room))])}
                 className="block max-h-[200px] min-h-8 flex-1 resize-none bg-transparent px-1.5 py-[5px] text-[14px] leading-[22px] text-ink outline-none placeholder:text-ink-muted"
               />
 

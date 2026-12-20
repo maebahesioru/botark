@@ -1683,7 +1683,7 @@ export async function watchHarkConversationSync(
   const ac = new AbortController()
   const signal = AbortSignal.any([ac.signal, timeout.signal, ...(opts.signal ? [opts.signal] : [])])
   const syncState = new HarkConversationSyncState()
-  const afterIds = opts.afterMessageIds ?? new Set<string>()
+  const afterIds = new Set(opts.afterMessageIds ?? [])
   let targetId = opts.responseMessageId
   let lastText = ''
   let usingPoll = false

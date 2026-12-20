@@ -1,15 +1,20 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import type { MuseInviteSnapshot } from "@shared/ipc"
 import { EmptyLine, Section } from "@/components/info/Section"
 import { Button } from "@/components/ui/Button"
 import { TextInput } from "@/components/ui/Field"
 import { RefreshButton } from "@/components/muse/RefreshButton"
 import { getBridge } from "@/lib/bridge"
+import { t } from "@/lib/i18n"
 import { cleanSidebarError, isOnlineAccountStatus } from "@/lib/sidebarCompat"
 import { useBotStore } from "@/store/botStore"
 
 export function InviteSection({ accountId }: { accountId: string }) {
+  return <AccountInviteSection key={accountId} accountId={accountId} />
+}
+
+function AccountInviteSection({ accountId }: { accountId: string }) {
   useDesktopLocale()
   const [snap, setSnap] = useState<MuseInviteSnapshot | null>(null)
   const [loading, setLoading] = useState(false)
@@ -18,27 +23,40 @@ export function InviteSection({ accountId }: { accountId: string }) {
   const [redeemCode, setRedeemCode] = useState("")
   const [redeemBusy, setRedeemBusy] = useState(false)
   const [redeemMsg, setRedeemMsg] = useState<string>()
-  const status = useBotStore((s) => s.accounts[accountId]?.status)
+  const connected = useBotStore((s) => isOnlineAccountStatus(s.accounts[accountId]?.status))
+  const request = useRef(0)
+  const mounted = useRef(false)
+
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const refresh = useCallback(async () => {
+    if (!mounted.current) return
     const muse = getBridge()?.muse
     if (!muse?.refreshInvite) return
+    const version = ++request.current
+    const current = () => mounted.current && request.current === version
     setLoading(true)
     setError(undefined)
     try {
       const next = await muse.refreshInvite(accountId)
+      if (!current()) return
       setSnap(next)
       if (next.error) setError(cleanSidebarError(next.error))
     } catch (err) {
-      setError(cleanSidebarError(err))
+      if (current()) setError(cleanSidebarError(err))
     } finally {
-      setLoading(false)
+      if (current()) setLoading(false)
     }
   }, [accountId])
 
   useEffect(() => {
-    if (isOnlineAccountStatus(status)) void refresh()
-  }, [refresh, status])
+    if (connected) void refresh()
+    else setLoading(false)
+    return () => { request.current++ }
+  }, [refresh, connected])
 
   useEffect(() => {
     const muse = getBridge()?.muse
@@ -59,17 +77,19 @@ export function InviteSection({ accountId }: { accountId: string }) {
       setCopied(kind)
       window.setTimeout(() => setCopied(null), 1500)
     } catch {
-      setError("Clipboard unavailable")
+      if (mounted.current) setError(t("Clipboard unavailable"))
     }
   }
 
   const redeem = async () => {
+    if (redeemBusy) return
     const muse = getBridge()?.muse
     if (!muse?.redeemInvite || !snap?.inviteCodeEntryAvailable) return
     setRedeemBusy(true)
     setRedeemMsg(undefined)
     try {
       const result = await muse.redeemInvite(accountId, redeemCode)
+      if (!mounted.current) return
       setRedeemMsg(result.message)
       if (result.openSettings) {
         void muse.openExternal?.("https://muse.ai/")
@@ -79,9 +99,9 @@ export function InviteSection({ accountId }: { accountId: string }) {
         await refresh()
       }
     } catch (err) {
-      setRedeemMsg(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setRedeemMsg(err instanceof Error ? err.message : String(err))
     } finally {
-      setRedeemBusy(false)
+      if (mounted.current) setRedeemBusy(false)
     }
   }
 

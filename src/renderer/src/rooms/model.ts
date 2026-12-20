@@ -38,6 +38,8 @@ export interface RoomMessage {
   final?: boolean
   handoffBotIds?: string[]
   localOnly?: boolean
+  /** Platform message ID of a forwarded spontaneous bot post, used for per-room dedupe. */
+  sourceMessageId?: string
   createdAt?: number
 }
 
@@ -292,6 +294,16 @@ function messageWithReferences(message: RoomMessage, text = message.text): strin
 
 export function isHumanRoomMessage(message: RoomMessage): boolean {
   return !message.authorBotId && (message.author === 'User' || message.author.startsWith('Slack '))
+}
+
+/**
+ * Hide raw workspace `[TOOL]` request and result rows from the room transcript while
+ * keeping media-only bot replies (which are marked `localOnly` for text-only mirrors).
+ */
+export function visibleRoomMessages(messages: readonly RoomMessage[]): RoomMessage[] {
+  return messages.filter((message) =>
+    !isToolRequest(message.text) && (Boolean(message.authorBotId) || message.author !== 'Tool')
+  )
 }
 
 export function roomFailureNotice(name: string, delivered: boolean): string {

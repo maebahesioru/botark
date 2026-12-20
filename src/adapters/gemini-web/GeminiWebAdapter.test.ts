@@ -165,15 +165,105 @@ describe('GeminiWebAdapter', () => {
     expect(adapter.getStatus('a')).toBe('online')
   })
 
-  it('rejects outgoing attachments explicitly in MVP instead of silently dropping them', async () => {
+  it('forwards supported image attachments (including image-only sends) with a single acceptance', async () => {
     const adapter = new GeminiWebAdapter()
+    bridge.sendMessage.mockImplementation(async (req: GeminiWebSendRequest) => {
+      queueMicrotask(() => {
+        emitMain({ type: 'accepted', accountId: req.accountId, messageId: req.clientMessageId! })
+        emitMain({
+          type: 'stream', accountId: req.accountId, messageId: req.clientMessageId!,
+          replyId: 'geminiweb_rc_att', text: 'Two images received', done: true
+        })
+      })
+      return { ok: true as const, sessionId: 'c_att', messageId: req.clientMessageId! }
+    })
+
+    const onAccepted = vi.fn()
+    const receipt = await adapter.sendMessage({
+      accountId: 'a',
+      conversationId: 'bot-1',
+      text: '',
+      attachments: [
+        { id: 'att1', name: 'a.png', size: 4, mimeType: 'image/png', dataBase64: 'iVBORw==' },
+        { id: 'att2', name: 'b.webp', size: 4, mimeType: 'image/webp', dataBase64: 'UklGRg==' }
+      ],
+      onAccepted
+    })
+    expect(receipt).toMatchObject({ sessionId: 'c_att' })
+    expect(receipt.noReply).toBeUndefined()
+    expect(onAccepted).toHaveBeenCalledOnce()
+    expect(bridge.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+      accountId: 'a',
+      text: '',
+      attachments: [
+        { name: 'a.png', size: 4, mimeType: 'image/png', dataBase64: 'iVBORw==' },
+        { name: 'b.webp', size: 4, mimeType: 'image/webp', dataBase64: 'UklGRg==' }
+      ]
+    }))
+  })
+
+  it('rejects unsupported types, oversized images, excess counts, and missing bytes locally before IPC', async () => {
+    const adapter = new GeminiWebAdapter()
+    const cases = [
+      [{ id: 'pdf', name: 'doc.pdf', size: 8, mimeType: 'application/pdf', dataBase64: 'JVBERi0=' }],
+      [{ id: 'txt', name: 'notes.txt', size: 4, mimeType: 'text/plain', dataBase64: 'aGVsbG8=' }],
+      [{ id: 'svg', name: 'icon.svg', size: 4, mimeType: 'image/svg+xml', dataBase64: 'PHN2Zz4=' }],
+      [{ id: 'big', name: 'huge.png', size: 21 * 1024 * 1024, mimeType: 'image/png', dataBase64: 'AA==' }],
+      [{ id: 'empty', name: 'empty.png', size: 0, mimeType: 'image/png', dataBase64: '' }],
+      [{ id: 'lost', name: 'lost.png', size: 12, mimeType: 'image/png' }],
+      Array.from({ length: 11 }, (_, i) => ({ id: `a${i}`, name: `${i}.png`, size: 4, mimeType: 'image/png', dataBase64: 'AA==' }))
+    ]
+    for (const attachments of cases) {
+      const onAccepted = vi.fn()
+      await expect(adapter.sendMessage({ accountId: 'a', conversationId: 'bot-1', text: 'See file', attachments, onAccepted }))
+        .rejects.toMatchObject({ code: 'unsupported' })
+      expect(onAccepted).not.toHaveBeenCalled()
+    }
+    expect(bridge.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [415, 'UNSUPPORTED_TYPE', 'unsupported', 'online'],
+    [413, 'TOO_LARGE', 'unsupported', 'online'],
+    [400, 'TOO_MANY_ATTACHMENTS', 'unsupported', 'online'],
+    [401, 'UPLOAD_UNAUTHORIZED', 'not-connected', 'error'],
+    [403, 'UPLOAD_UNAUTHORIZED', 'not-connected', 'error'],
+    [429, 'RATE_LIMITED', 'network', 'online'],
+    [504, 'NETWORK', 'timeout', 'online']
+  ] as const)('maps main-process upload failure %i/%s to %s without firing onAccepted', async (status, rpcCode, code, accountStatus) => {
+    const adapter = new GeminiWebAdapter()
+    bridge.sendMessage.mockResolvedValueOnce({ ok: false, status, code: rpcCode, message: `Upload failed (${status})` })
+    const onAccepted = vi.fn()
     await expect(adapter.sendMessage({
       accountId: 'a',
       conversationId: 'bot-1',
       text: 'See image',
-      attachments: [{ id: 'att1', name: 'a.png', size: 12, mimeType: 'image/png', dataBase64: 'AA==' }]
-    })).rejects.toMatchObject({ code: 'unsupported' })
-    expect(bridge.sendMessage).not.toHaveBeenCalled()
+      attachments: [{ id: 'att1', name: 'a.png', size: 4, mimeType: 'image/png', dataBase64: 'AA==' }],
+      onAccepted
+    })).rejects.toMatchObject({ code, message: `Upload failed (${status})` })
+    expect(onAccepted).not.toHaveBeenCalled()
+    expect(adapter.getStatus('a')).toBe(accountStatus)
+  })
+
+  it('treats abort during attachment upload as pre-acceptance AbortError and cancels the main-process upload', async () => {
+    const adapter = new GeminiWebAdapter()
+    bridge.sendMessage.mockImplementationOnce(() => new Promise(() => undefined))
+    const controller = new AbortController()
+    const onAccepted = vi.fn()
+    const run = adapter.sendMessage({
+      accountId: 'a',
+      conversationId: 'bot-1',
+      text: 'Uploading',
+      attachments: [{ id: 'att1', name: 'a.png', size: 4, mimeType: 'image/png', dataBase64: 'AA==' }],
+      signal: controller.signal,
+      onAccepted
+    })
+    await vi.waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledOnce())
+    controller.abort()
+    await expect(run).rejects.toMatchObject({ name: 'AbortError', code: 'network' })
+    expect(onAccepted).not.toHaveBeenCalled()
+    expect(bridge.cancelRun).toHaveBeenCalledWith('a')
+    expect(adapter.getStatus('a')).toBe('online')
   })
 
   it('isolates concurrent turns across multiple Google accounts', async () => {

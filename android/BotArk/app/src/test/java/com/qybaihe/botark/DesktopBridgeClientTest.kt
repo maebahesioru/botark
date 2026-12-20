@@ -25,24 +25,29 @@ import org.junit.Test
 class DesktopBridgeClientTest {
     @Test
     fun advertisesOrcaPlatformAndRoomCreateCapabilities() {
-        // The desktop only syncs Orca entries and advertises room creation to capable clients.
-        assertEquals("caps=orca-platform-v1,room-create-v1", DesktopBridgeClient.CAPS_QUERY)
+        // The desktop only syncs Orca entries and advertises room creation / decisions to capable clients.
+        val expectedCaps = "caps=orca-platform-v1,room-create-v1,decisions-v1"
+        assertEquals(expectedCaps, DesktopBridgeClient.CAPS_QUERY)
         val bridge = bridgeResponding { 200 }
         assertEquals(
-            "http://127.0.0.1:19472/api/mobile/v1/pair?caps=orca-platform-v1,room-create-v1",
+            "http://127.0.0.1:19472/api/mobile/v1/pair?$expectedCaps",
             bridge.pairUrl("127.0.0.1", 19472)
         )
         assertEquals(
-            "http://127.0.0.1:19472/api/mobile/v1/snapshot?caps=orca-platform-v1,room-create-v1",
+            "http://127.0.0.1:19472/api/mobile/v1/snapshot?$expectedCaps",
             bridge.snapshotUrl(desktop)
         )
         assertEquals(
-            "ws://127.0.0.1:19472/api/mobile/v1/ws?token=test-token&caps=orca-platform-v1,room-create-v1",
+            "ws://127.0.0.1:19472/api/mobile/v1/ws?token=test-token&$expectedCaps",
             bridge.webSocketUrl(desktop)
         )
         assertEquals(
             "http://127.0.0.1:19472/api/mobile/v1/rooms",
             bridge.createRoomUrl(desktop)
+        )
+        assertEquals(
+            "http://127.0.0.1:19472/api/mobile/v1/decisions/hermes:acc_1:req%2F1/decide",
+            bridge.decisionUrl(desktop, "hermes:acc_1:req/1")
         )
     }
 
@@ -213,6 +218,47 @@ class DesktopBridgeClientTest {
                     )
                 )
             }
+        }
+        assertTrue(unauthorized.unauthorized)
+    }
+
+    @Test
+    fun postsDecisionOptionWithIdempotencyKeyAndHandlesStructuredErrors() {
+        val path = "/api/mobile/v1/decisions/muse-sentinel:acc_m1:appr%2F1/decide"
+        val okBridge = bridgeResponding(
+            status = { if (it.url.encodedPath == path) 200 else 404 },
+            responseBody = { """{"ok":true,"decisionId":"muse-sentinel:acc_m1:appr/1","optionId":"allow_always:destination_domain","status":"resolved"}""" }
+        )
+        val response = runBlocking {
+            okBridge.decideDecision(desktop, "muse-sentinel:acc_m1:appr/1", "allow_always:destination_domain", "and_decide_1")
+        }
+        assertEquals(true, response.ok)
+        assertEquals("resolved", response.status)
+        val sent = commands.last()
+        assertEquals("POST", sent.method)
+        assertEquals("Bearer test-token", sent.header("Authorization"))
+        assertEquals(
+            JsonObject(
+                mapOf(
+                    "optionId" to JsonPrimitive("allow_always:destination_domain"),
+                    "clientRequestId" to JsonPrimitive("and_decide_1")
+                )
+            ),
+            Json.parseToJsonElement(bodyOf(sent))
+        )
+
+        val expiredBridge = bridgeResponding(
+            status = { 410 },
+            responseBody = { """{"ok":false,"code":"decision_expired","message":"This decision has expired"}""" }
+        )
+        val expired = assertThrows(DesktopBridgeException::class.java) {
+            runBlocking { expiredBridge.decideDecision(desktop, "d1", "allow_once", "and_decide_2") }
+        }
+        assertEquals("This decision has expired", expired.message)
+
+        val unauthorizedBridge = bridgeResponding(status = { 401 })
+        val unauthorized = assertThrows(DesktopBridgeException::class.java) {
+            runBlocking { unauthorizedBridge.decideDecision(desktop, "d1", "allow_once", "and_decide_3") }
         }
         assertTrue(unauthorized.unauthorized)
     }

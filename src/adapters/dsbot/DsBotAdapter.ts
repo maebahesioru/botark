@@ -205,6 +205,7 @@ export class DsBotAdapter implements PlatformAdapter {
         })
         this.setStatus(event.accountId, 'online')
         if (event.text || tools?.length || media?.length) {
+          const spontaneous = !active && !event.requestId
           this.emit({
             type: 'message',
             message: {
@@ -213,6 +214,7 @@ export class DsBotAdapter implements PlatformAdapter {
               accountId: event.accountId,
               text: event.text,
               createdAt: Date.now(),
+              ...(spontaneous ? { spontaneous: true } : {}),
               ...(tools?.length ? { tools } : {}),
               ...(media?.length ? { media } : {})
             }

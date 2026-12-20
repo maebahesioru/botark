@@ -52,7 +52,7 @@ export function startPrefsSync(): () => void {
   const apply = () => {
     const { theme, locale } = usePrefsStore.getState()
     root.dataset.theme = resolve(theme)
-    root.lang = locale === 'zh' ? 'zh-CN' : locale === 'ja' ? 'ja' : locale === 'es' ? 'es-ES' : locale === 'ko' ? 'ko' : 'en'
+    root.lang = locale === 'zh' ? 'zh-CN' : locale === 'ja' ? 'ja' : locale === 'es' ? 'es-ES' : locale === 'ko' ? 'ko' : locale === 'ca' ? 'ca' : 'en'
     syncLocale(locale)
   }
   apply()

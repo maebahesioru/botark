@@ -91,6 +91,8 @@ function DeliveryState({ message, onRetry }: Pick<MessageBubbleProps, 'message' 
       )
     case 'sent':
       return <Check className="size-3 shrink-0" aria-label={t('Sent')} />
+    case 'superseded':
+      return null
     default:
       return null
   }

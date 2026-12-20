@@ -66,7 +66,8 @@ export interface Bot {
 export type MessageRole = 'user' | 'bot'
 /** `no-reply`: the platform accepted the message but no answer was seen. */
 /** `accepted`: the platform took the message and the reply is still coming. */
-export type MessageDelivery = 'sending' | 'accepted' | 'sent' | 'failed' | 'no-reply'
+/** `superseded`: a newer message replaced this pending turn; not a send failure. */
+export type MessageDelivery = 'sending' | 'accepted' | 'sent' | 'failed' | 'no-reply' | 'superseded'
 
 export interface ChatToolCall {
   id: string

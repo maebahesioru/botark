@@ -360,7 +360,7 @@ describe('Composer interactions', () => {
     expect(textarea.value).toBe('Drafting a follow-up while it streams')
   })
 
-  it('flags pasted attachments as unsupported on Gemini Web and never wipes the draft on Send', async () => {
+  it('accepts pasted images on Gemini Web and sends them with the prompt', async () => {
     const bot = makeBot('gemini-web')
     const onSend = vi.fn()
     await act(async () => {
@@ -378,20 +378,49 @@ describe('Composer interactions', () => {
     })
 
     expect(container.textContent).toContain('screenshot.png')
-    expect(container.textContent).toContain('Sending attachments directly is not supported in Gemini Web yet')
+    const send = findByLabel(container, 'Send message')!
+    expect(send.disabled).toBe(false)
+
+    await fire(send, 'click')
+    expect(onSend).toHaveBeenCalledExactlyOnceWith('Please analyze this screenshot', [
+      expect.objectContaining({ name: 'screenshot.png', mimeType: 'image/png', dataBase64: 'cG5nLWJ5dGVz' })
+    ])
+    expect(textarea.value).toBe('')
+    expect(container.textContent).not.toContain('screenshot.png')
+  })
+
+  it('flags unsupported file types on Gemini Web and never wipes the draft until removed', async () => {
+    const bot = makeBot('gemini-web')
+    const onSend = vi.fn()
+    await act(async () => {
+      root.render(createElement(Composer, {
+        bot,
+        account: makeAccount('gemini-web'),
+        onSend,
+        onConnect: vi.fn()
+      }))
+    })
+    const textarea = findByLabel(container, 'Message Gemini Web')!
+    await typeInto(textarea, 'Summarize this PDF')
+    await fire(textarea, 'paste', {
+      clipboardData: { files: [new File(['%PDF-1.7'], 'report.pdf', { type: 'application/pdf' })] }
+    })
+
+    expect(container.textContent).toContain('report.pdf')
+    expect(container.textContent).toContain('Gemini Web supports PNG, JPEG, WebP, and GIF images only')
     const send = findByLabel(container, 'Send message')!
     expect(send.disabled).toBe(true)
 
     await fire(textarea, 'keydown', { key: 'Enter' })
     expect(onSend).not.toHaveBeenCalled()
-    expect(textarea.value).toBe('Please analyze this screenshot')
-    expect(container.textContent).toContain('screenshot.png')
-    await fire(send, 'click')
-    expect(onSend).not.toHaveBeenCalled()
-    expect(textarea.value).toBe('Please analyze this screenshot')
+    expect(textarea.value).toBe('Summarize this PDF')
+    expect(container.textContent).toContain('report.pdf')
+
+    await fire(findByLabel(container, 'Remove report.pdf')!, 'click')
+    expect(findByLabel(container, 'Send message')!.disabled).toBe(false)
   })
 
-  it('reads the latest bot.platformId on re-render instead of a stale mount closure', async () => {
+  it('reads the latest bot.platformId on re-render and revalidates staged attachments for Gemini Web and Orca', async () => {
     const onSend = vi.fn()
     const renderWith = (platformId: Bot['platformId']) => {
       root.render(createElement(Composer, {
@@ -404,18 +433,32 @@ describe('Composer interactions', () => {
     await act(async () => {
       renderWith('meta-muse')
     })
+    const textarea = findByLabel(container, 'Message Agent')!
+    await fire(textarea, 'paste', {
+      clipboardData: { files: [new File(['pdf'], 'staged.pdf', { type: 'application/pdf' })] }
+    })
+    expect(findByLabel(container, 'Send message')!.disabled).toBe(false)
+
     await act(async () => {
       renderWith('gemini-web')
     })
-    const textarea = findByLabel(container, 'Message Agent')!
+    expect(container.textContent).toContain('Gemini Web supports PNG, JPEG, WebP, and GIF images only')
+    expect(findByLabel(container, 'Send message')!.disabled).toBe(true)
+
+    await fire(findByLabel(container, 'Remove staged.pdf')!, 'click')
     await fire(textarea, 'paste', {
       clipboardData: { files: [new File(['png-bytes'], 'after-switch.png', { type: 'image/png' })] }
     })
-    expect(container.textContent).toContain('Sending attachments directly is not supported in Gemini Web yet')
+    expect(findByLabel(container, 'Send message')!.disabled).toBe(false)
+
+    await act(async () => {
+      renderWith('orca')
+    })
+    expect(container.textContent).toContain('Orca does not support direct attachments yet')
     expect(findByLabel(container, 'Send message')!.disabled).toBe(true)
   })
 
-  it('re-localizes unsupported attachment chip errors when the app locale changes', async () => {
+  it('re-localizes Gemini Web attachment chip errors when the app locale changes', async () => {
     const bot = makeBot('gemini-web')
     await act(async () => {
       root.render(createElement(Composer, {
@@ -427,20 +470,20 @@ describe('Composer interactions', () => {
     })
     const textarea = findByLabel(container, 'Message Gemini Web')!
     await fire(textarea, 'paste', {
-      clipboardData: { files: [new File(['png-bytes'], 'localized.png', { type: 'image/png' })] }
+      clipboardData: { files: [new File(['plain'], 'localized.txt', { type: 'text/plain' })] }
     })
-    expect(container.textContent).toContain('Sending attachments directly is not supported in Gemini Web yet')
+    expect(container.textContent).toContain('Gemini Web supports PNG, JPEG, WebP, and GIF images only')
 
     await act(async () => {
       usePrefsStore.getState().setLocale('zh')
     })
-    expect(container.textContent).toContain('Gemini 网页版暂不支持直接发送附件；可在内置网页会话中上传，历史图片与文件会自动同步')
-    expect(container.textContent).not.toContain('Sending attachments directly is not supported in Gemini Web yet')
+    expect(container.textContent).toContain('Gemini 网页版仅支持 PNG、JPEG、WebP、GIF 图片')
+    expect(container.textContent).not.toContain('Gemini Web supports PNG, JPEG, WebP, and GIF images only')
 
     await act(async () => {
       usePrefsStore.getState().setLocale('en')
     })
-    expect(container.textContent).toContain('Sending attachments directly is not supported in Gemini Web yet')
+    expect(container.textContent).toContain('Gemini Web supports PNG, JPEG, WebP, and GIF images only')
   })
 
   it('does not send on IME composition Enter but sends on regular Enter for supported platforms', async () => {

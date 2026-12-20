@@ -372,4 +372,110 @@ describe('dispatch MCP HTTP server', () => {
     expect(confirmTask).not.toHaveBeenCalled()
     expect(runTask).not.toHaveBeenCalled()
   })
+
+  it('serves unauthenticated GET/HEAD /healthz without triggering onActivity, binds fixed ports, and rejects EADDRINUSE', async () => {
+    const token = generateDispatchToken()
+    const onActivity = vi.fn()
+    const probe = await startDispatchMcpServer({
+      getTokenHash: () => hashDispatchToken(token),
+      getAllowlist: () => [],
+      listAgents: async () => [],
+      runTask: async () => 'ok',
+      host: '0.0.0.0',
+      port: 0,
+      onActivity
+    })
+    const fixedPort = probe.port
+    expect(probe.localUrl).toBe(`http://127.0.0.1:${fixedPort}`)
+    try {
+      await expect(
+        startDispatchMcpServer({
+          getTokenHash: () => hashDispatchToken(token),
+          getAllowlist: () => [],
+          listAgents: async () => [],
+          runTask: async () => 'ok',
+          host: '0.0.0.0',
+          port: fixedPort
+        })
+      ).rejects.toMatchObject({ code: 'EADDRINUSE' })
+    } finally {
+      await probe.close()
+    }
+
+    server = await startDispatchMcpServer({
+      getTokenHash: () => hashDispatchToken(token),
+      getAllowlist: () => [],
+      listAgents: async () => [],
+      runTask: async () => 'ok',
+      host: '127.0.0.1',
+      port: fixedPort,
+      onActivity
+    })
+    expect(server.port).toBe(fixedPort)
+    expect(server.healthUrl).toBe(`http://127.0.0.1:${fixedPort}/healthz`)
+
+    const res = await fetch(server.healthUrl)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as Record<string, unknown>
+    expect(body['ok']).toBe(true)
+    expect(body['service']).toBe('botark-dispatch')
+    expect(typeof body['uptime_ms']).toBe('number')
+    expect(body['in_flight']).toBe(0)
+    expect(JSON.stringify(body)).not.toContain(token)
+
+    const headRes = await fetch(server.healthUrl, { method: 'HEAD' })
+    expect(headRes.status).toBe(200)
+
+    const postRes = await fetch(server.healthUrl, { method: 'POST' })
+    expect(postRes.status).toBe(405)
+    expect(postRes.headers.get('allow')).toBe('GET, HEAD')
+
+    expect(onActivity).not.toHaveBeenCalled()
+  })
+
+  it('serves concurrent stateless tools/list and tools/call POSTs with identical schemas and isolated responses', async () => {
+    const token = generateDispatchToken()
+    server = await startDispatchMcpServer({
+      getTokenHash: () => hashDispatchToken(token),
+      getAllowlist: () => [{ accountId: 'acc-1', agentId: 'agent-research' }],
+      listAgents: async () => ALL_AGENTS.slice(0, 1),
+      runTask: async (_target, task) => `done:${task}`
+    })
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream'
+    }
+    const responses = await Promise.all(
+      Array.from({ length: 30 }, (_, i) => {
+        const body = i % 3 === 0
+          ? { jsonrpc: '2.0', id: i, method: 'tools/list', params: {} }
+          : i % 3 === 1
+            ? { jsonrpc: '2.0', id: i, method: 'tools/call', params: { name: 'list_agents', arguments: {} } }
+            : { jsonrpc: '2.0', id: i, method: 'tools/call', params: { name: 'delegate_task', arguments: { agent_id: 'acc-1:agent-research', task: `t${i}` } } }
+        return fetch(server!.mcpUrl, { method: 'POST', headers, body: JSON.stringify(body) })
+          .then(async (r) => ({ status: r.status, json: await r.json() as { id: number; result: Record<string, unknown> } }))
+      })
+    )
+    for (let i = 0; i < responses.length; i++) {
+      const res = responses[i]!
+      expect(res.status).toBe(200)
+      expect(res.json.id).toBe(i)
+      if (i % 3 === 0) {
+        expect((res.json.result['tools'] as Array<{ name: string }>).map((t) => t.name)).toEqual([
+          'list_agents',
+          'delegate_task',
+          'get_task_result'
+        ])
+      } else if (i % 3 === 1) {
+        const content = res.json.result['content'] as Array<{ text: string }>
+        expect(JSON.parse(content[0]!.text)).toEqual({
+          agents: [{ id: 'acc-1:agent-research', name: 'Research Bot', description: 'Finds and summarizes sources' }]
+        })
+      } else {
+        const content = res.json.result['content'] as Array<{ text: string }>
+        expect(JSON.parse(content[0]!.text)).toMatchObject({ status: 'completed', result: `done:t${i}` })
+      }
+    }
+  })
 })

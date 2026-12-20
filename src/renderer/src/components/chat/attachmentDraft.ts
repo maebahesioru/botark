@@ -1,11 +1,16 @@
-import type { AttachmentMeta } from '@adapters/types'
+import type { AttachmentMeta, PlatformId } from '@adapters/types'
 import { createId } from '@shared/id'
-import { desktopCopy, desktopNotice } from '@/lib/desktopCopy'
+import { desktopCopy } from '@/lib/desktopCopy'
+import {
+  GEMINI_WEB_MAX_ATTACHMENTS,
+  GEMINI_WEB_MAX_IMAGE_BYTES,
+  normalizeGeminiWebImageMime
+} from '../../../../main/gemini-web/geminiWebAttachments'
 
 const MAX_IMAGE_ATTACHMENT_BYTES = 20 * 1024 * 1024
 const MAX_FILE_ATTACHMENT_BYTES = 50 * 1024 * 1024
 
-export type UnsupportedAttachmentReason = 'gemini-web' | 'orca' | 'unsupported'
+export type UnsupportedAttachmentReason = 'orca' | 'unsupported' | 'gemini-web-type' | 'gemini-web-count'
 
 export type DraftAttachment = {
   file: AttachmentMeta
@@ -14,13 +19,24 @@ export type DraftAttachment = {
 }
 
 export function formatUnsupportedAttachmentReason(reason?: UnsupportedAttachmentReason): string {
-  if (reason === 'gemini-web') {
-    return desktopNotice('Gemini 网页版暂不支持直接发送附件；可在内置网页会话中上传，历史图片与文件会自动同步')
+  if (reason === 'gemini-web-type') {
+    return desktopCopy('Gemini 网页版仅支持 PNG、JPEG、WebP、GIF 图片', 'Gemini Web supports PNG, JPEG, WebP, and GIF images only')
+  }
+  if (reason === 'gemini-web-count') {
+    return desktopCopy(
+      `Gemini 网页版每条消息最多 ${GEMINI_WEB_MAX_ATTACHMENTS} 张图片`,
+      `Gemini Web supports up to ${GEMINI_WEB_MAX_ATTACHMENTS} images per message`
+    )
   }
   if (reason === 'orca') {
     return desktopCopy('Orca 暂不支持直接发送附件', 'Orca does not support direct attachments yet')
   }
   return desktopCopy('暂不支持发送附件', 'Attachments are not supported on this platform')
+}
+
+export function attachmentLimitMb(platformId: PlatformId | undefined, mimeType: string): number {
+  if (platformId === 'gemini-web') return GEMINI_WEB_MAX_IMAGE_BYTES / (1024 * 1024)
+  return (mimeType.startsWith('image/') ? MAX_IMAGE_ATTACHMENT_BYTES : MAX_FILE_ATTACHMENT_BYTES) / (1024 * 1024)
 }
 
 function inferBrowserFileMime(file: File): string {
@@ -44,9 +60,28 @@ function inferBrowserFileMime(file: File): string {
   return file.type || 'application/octet-stream'
 }
 
-function queueFile(file: File, unsupportedReason?: UnsupportedAttachmentReason): DraftAttachment {
+function evaluateEntryStatus(
+  file: AttachmentMeta,
+  opts: {
+    platformId?: PlatformId
+    unsupportedReason?: UnsupportedAttachmentReason
+    priorImages: number
+    ready: boolean
+  }
+): Pick<DraftAttachment, 'status' | 'reason'> {
+  if (opts.unsupportedReason) return { status: 'unsupported', reason: opts.unsupportedReason }
+  const limit = attachmentLimitMb(opts.platformId, file.mimeType) * 1024 * 1024
+  if (opts.platformId === 'gemini-web') {
+    if (!normalizeGeminiWebImageMime(file.mimeType)) return { status: 'unsupported', reason: 'gemini-web-type' }
+    if (opts.priorImages >= GEMINI_WEB_MAX_ATTACHMENTS) return { status: 'unsupported', reason: 'gemini-web-count' }
+  }
+  if (file.size === 0) return { status: 'empty' }
+  if (file.size > limit) return { status: 'too-large' }
+  return { status: opts.ready ? 'ready' : 'reading' }
+}
+
+function queueFile(file: File): DraftAttachment {
   const mimeType = inferBrowserFileMime(file)
-  const limit = mimeType.startsWith('image/') ? MAX_IMAGE_ATTACHMENT_BYTES : MAX_FILE_ATTACHMENT_BYTES
   return {
     file: {
       id: createId('att'),
@@ -54,8 +89,7 @@ function queueFile(file: File, unsupportedReason?: UnsupportedAttachmentReason):
       size: file.size,
       mimeType
     },
-    status: unsupportedReason ? 'unsupported' : file.size === 0 ? 'empty' : file.size > limit ? 'too-large' : 'reading',
-    reason: unsupportedReason
+    status: 'reading'
   }
 }
 
@@ -101,36 +135,89 @@ async function encodeAttachmentChunks(buffer: ArrayBuffer): Promise<string> {
 export function createAttachmentDraft(
   onChange: (entries: DraftAttachment[]) => void,
   getUnsupportedReason?: () => UnsupportedAttachmentReason | undefined,
-  initialEntries: DraftAttachment[] = []
+  initialEntries: DraftAttachment[] = [],
+  getPlatformId?: () => PlatformId | undefined
 ) {
   let entries: DraftAttachment[] = initialEntries
-  const update = (next: DraftAttachment[]) => {
-    entries = next
-    onChange(next)
+  const sourceFiles = new Map<string, File>()
+  const pendingReads = new Map<string, Promise<void>>()
+  const applyPolicy = (list: DraftAttachment[]): DraftAttachment[] => {
+    const platformId = getPlatformId?.()
+    const unsupportedReason = getUnsupportedReason?.()
+    let priorImages = 0
+    return list.map((entry) => {
+      if (entry.status === 'read-failed' || entry.status === 'empty') return entry
+      const hasData = Boolean(entry.file.dataBase64)
+      const next = evaluateEntryStatus(entry.file, {
+        platformId,
+        unsupportedReason,
+        priorImages,
+        ready: entry.status === 'ready' || (entry.status !== 'reading' && hasData)
+      })
+      if (next.status === 'reading' && !sourceFiles.has(entry.file.id) && !pendingReads.has(entry.file.id)) {
+        next.status = hasData ? 'ready' : 'read-failed'
+      }
+      if (next.status === 'reading' || next.status === 'ready') priorImages++
+      if (entry.status === next.status && entry.reason === next.reason) return entry
+      return { ...entry, ...next }
+    })
   }
+  const startRead = (entry: DraftAttachment): Promise<void> => {
+    const id = entry.file.id
+    const existing = pendingReads.get(id)
+    if (existing) return existing
+    const source = sourceFiles.get(id)
+    if (!source || entry.file.dataBase64 || entry.status === 'empty' || entry.status === 'read-failed') return Promise.resolve()
+    const task = readFile(source, entry)
+      .then((result) => {
+        pendingReads.delete(id)
+        // The user can remove an attachment before its read finishes; unmounted owners gate onChange.
+        if (!entries.some((item) => item.file.id === id)) return
+        update(entries.map((item) => (item.file.id === id ? result : item)))
+      })
+      .catch(() => {
+        pendingReads.delete(id)
+      })
+    pendingReads.set(id, task)
+    return task
+  }
+  const update = (next: DraftAttachment[]) => {
+    entries = applyPolicy(next)
+    onChange(entries)
+    for (const entry of entries) {
+      if (entry.status === 'reading') void startRead(entry)
+    }
+  }
+  entries = applyPolicy(entries)
 
   return {
     async add(files: FileList | File[]): Promise<void> {
-      const unsupportedReason = getUnsupportedReason?.()
-      const batch = Array.from(files, (file) => ({ file, entry: queueFile(file, unsupportedReason) }))
+      const batch = Array.from(files as File[]).map((file) => {
+        const entry = queueFile(file)
+        sourceFiles.set(entry.file.id, file)
+        return entry
+      })
       if (batch.length === 0) return
-      update([...entries, ...batch.map(({ entry }) => entry)])
-      await Promise.all(batch.map(async ({ file, entry }) => {
-        if (entry.status !== 'reading') return
-        const result = await readFile(file, entry)
-        // The user can remove an attachment before its read finishes; unmounted owners gate onChange.
-        if (!entries.includes(entry)) return
-        update(entries.map((item) => item === entry ? result : item))
-      }))
+      update([...entries, ...batch])
+      await Promise.all(batch.map((entry) => pendingReads.get(entry.file.id) ?? Promise.resolve()))
     },
     remove(id: string) {
+      sourceFiles.delete(id)
+      pendingReads.delete(id)
       update(entries.filter((entry) => entry.file.id !== id))
     },
     clear() {
+      sourceFiles.clear()
+      pendingReads.clear()
       update([])
     },
+    async revalidate(): Promise<void> {
+      update(entries)
+      await Promise.all([...pendingReads.values()])
+    },
     forSend(): AttachmentMeta[] | null {
-      return entries.every((entry) => entry.status === 'ready') ? entries.map((entry) => entry.file) : null
+      const current = applyPolicy(entries)
+      return current.every((entry) => entry.status === 'ready') ? current.map((entry) => entry.file) : null
     }
   }
 }

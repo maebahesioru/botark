@@ -94,6 +94,10 @@ export function LandingApp() {
     return 'zh'
   })
 
+  useEffect(() => {
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang
+  }, [lang])
+
   // Hero kinetic stage choreography: hopping (0..1.15s) -> converging (1.15..1.65s) -> ready
   const [stageMode, setStageMode] = useState<StageMode>('hopping')
   const [replayNonce, setReplayNonce] = useState(0)
@@ -1463,7 +1467,7 @@ export function LandingApp() {
                 >
                   <div className="flex items-center gap-1.5 text-[13.5px] font-bold">
                     <Apple className="size-4" />
-                    <span>macOS (M 芯片)</span>
+                    <span>{L('macOS (M 芯片)', 'macOS (Apple Silicon)')}</span>
                   </div>
                   <span className="font-mono text-[10.5px] text-blue-200">
                     BotArk-0.9.0-arm64.dmg

@@ -106,10 +106,17 @@ BotArk **第一版只接 `fetchSubscriptionAction`（只读额度）**；购买/
 实现注意：hash 变更时可用「登录态下打开 Settings → Usage，抓 `Next-Action`」热更新；或优先封装「用 Electron session 的 cookie 打开 `/` 后调用与网页相同的 server action 通道」。
 
 2026-12 实测补充：
-- `muse.ai` 几乎每日重新部署，`Next-Action` hash（Next 16 Turbopack 为 42 位 hex）会失效；需从已登录 HTML（`/`、`/settings`、`/aymh`）及嵌套 chunk 收集**全部候选**并逐个用真实 POST 校验，优先带 `fetchSubscriptionAction` 的 `createServerReference` 精确匹配。
+- `muse.ai` 几乎每日重新部署，`Next-Action` hash（Next 16 Turbopack 为 42 位 hex）会失效；需从已登录 HTML（`/`、`/settings`、`/settings/usage`、`/aymh`）及嵌套 chunk 收集**全部候选**并逐个用真实 POST 校验，优先带 `fetchSubscriptionAction` 的 `createServerReference` 精确匹配。
 - HTML `<html data-dpl-id="dpl_...">` 需透传为 `x-deployment-id`（非 immutable 静态资源附 `?dpl=`），避免 Vercel 滚动发布期间 404。
 - Meta 边缘网关要求浏览器一致的 `Sec-Fetch-Site: same-origin` + `Sec-Fetch-Dest: empty`（POST 另需 `Origin: https://muse.ai` + `Sec-Fetch-Mode: cors`），缺失时直接返回 `403 {"error":"Forbidden"}`；注意与登录失效的 `401 {"error":"Authentication required"}` / `hatchAdmissionInvalidated` 区分。Electron 45 `session.fetch` 在 GET 上覆盖 `Sec-Fetch-Mode` 且不带 `Origin` 会抛 `ERR_INVALID_ARGUMENT`。
 - 未登录访问 `/` 返回 `200` 但带 `x-matched-path: /oidc/logged-out`（营销落地页，无订阅 chunk），应直接判定未登录，避免空抓上百个公开 chunk。
+
+2026-12-20 补充（Issue #221）：
+- 在线公开 chunk 验证（Next 16）：Server Action POST 仍使用 `Accept: text/x-component`、`Next-Action: <id>`、`Next-Url`、`x-deployment-id`，body 为 `encodeReply` JSON 数组；内联 flight 引导可能写成 `(self.__next_f=self.__next_f||[]).push([1,"..."])`。
+- RSC flight 响应可能把 `subscription` / `tier` / `usage` 拆分到多行并用 `"$2"` / `"$@2"` / `"$2:path"` 引用，token 余额可能序列化为 `"$n160000000"`，日期可能为 `"$D<iso>"` 或毫秒时间戳；解析器需先建立行表再解析 `$` 引用，并兼容 `usagePercent` / `remaining` / `unlimited` / `resetAt` / `plan` 字段别名。
+- 发现策略兜底顺序：缓存/已知 action ID → 多路由 HTML + flight（含 `/settings/usage`、`/settings/billing`、`/settings/subscription`、`/account`、`/usage`）+ Turbopack 字面 chunk 与 Webpack 动态 chunk map + `$ACTION_ID_<id>` / 只读 `*(Subscription|Usage|Quota)*Action` 候选 POST 校验（上限 16 个）→ RSC 页面 GET（`RSC: 1`）→ 只读 REST JSON 端点。
+- 超时预算：单请求 15s、发现阶段 12s、单次 `fetchSubscription` 总预算 20s（含响应体读取，防止 `ses.fetch` 返回响应头后 body 流挂死），渲染层另有 30s watchdog；收到终态 `quota` 事件或账号离线时立即清除「正在加载用量…」。
+- 网关 RPC 复核：`methods.ts` / `gateway_methods.json` 仍无任何只读 `usage.*` / `quota.*` / `billing.*` RPC（`subscription.redeem_complimentary` / `subscription.callback` 为写操作，不可探测；`wallet.*` 为支付卡）。
 
 ---
 

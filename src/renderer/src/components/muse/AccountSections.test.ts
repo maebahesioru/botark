@@ -1,0 +1,677 @@
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MuseProxyTestResult, MuseProxyView, MuseSchedule } from '@shared/ipc'
+import { adapterRegistry } from '@adapters/registry'
+import type { MuseApproval, PlatformAdapter } from '@adapters/types'
+import {
+  allNodes,
+  changeInput,
+  clickNode,
+  deferred,
+  fireEvent,
+  findButton,
+  findByAriaLabel,
+  findInputByPlaceholder,
+  keyDown,
+  type TestNode
+} from '@/components/info/fakeDom'
+import { flushWorkspacePersistence, useBotStore } from '@/store/botStore'
+import { usePrefsStore } from '@/store/prefsStore'
+import type { BotAccount } from '@/types'
+import { ApprovalsSection } from './ApprovalsSection'
+import { GoalsSection } from './GoalsSection'
+import { ProxySection, validateProxyDraft } from './ProxySection'
+import { SchedulesSection } from './SchedulesSection'
+import { SessionsSection } from './SessionsSection'
+import { SkillsSection } from './SkillsSection'
+
+vi.hoisted(() => {
+  class FakeEvent {
+    type: string
+    bubbles: boolean
+    key: string
+    keyCode: number
+    isComposing: boolean
+    defaultPrevented = false
+    propagationStopped = false
+    target: unknown = null
+    currentTarget: unknown = null
+
+    constructor(type: string, init: { bubbles?: boolean; key?: string; keyCode?: number; isComposing?: boolean } = {}) {
+      this.type = type
+      this.bubbles = init.bubbles ?? true
+      this.key = init.key ?? ""
+      this.keyCode = init.keyCode ?? 0
+      this.isComposing = init.isComposing ?? false
+    }
+
+    preventDefault() {
+      this.defaultPrevented = true
+    }
+
+    stopPropagation() {
+      this.propagationStopped = true
+    }
+  }
+
+  class FakeNode {
+    nodeType: number
+    nodeName: string
+    tagName: string
+    namespaceURI = "http://www.w3.org/1999/xhtml"
+    ownerDocument: FakeNode
+    parentNode: FakeNode | null = null
+    childNodes: FakeNode[] = []
+    nodeValue = ""
+    attributes: Record<string, string> = {}
+    dataset: Record<string, string> = {}
+    listeners: Record<string, Array<(event: FakeEvent) => void>> = {}
+    style: Record<string, unknown> & { setProperty: (name: string, value: string) => void } = Object.assign(
+      {},
+      {
+        setProperty(this: Record<string, unknown>, name: string, value: string) {
+          this[name] = value
+        }
+      }
+    )
+    disabled = false
+    checked = false
+    type = "text"
+    files: Array<{ text: () => Promise<string> }> = []
+    private currentValue = ""
+
+    constructor(nodeType: number, nodeName: string, ownerDocument: FakeNode) {
+      this.nodeType = nodeType
+      this.nodeName = nodeName
+      this.tagName = nodeName
+      this.ownerDocument = ownerDocument
+    }
+
+    get value(): string {
+      return this.currentValue
+    }
+
+    set value(next: string) {
+      this.currentValue = String(next)
+    }
+
+    get children(): FakeNode[] {
+      return this.childNodes.filter((child) => child.nodeType === 1)
+    }
+
+    get firstChild(): FakeNode | null {
+      return this.childNodes[0] ?? null
+    }
+
+    querySelector(_selector: string): FakeNode | null {
+      return null
+    }
+
+    querySelectorAll(_selector: string): FakeNode[] {
+      return []
+    }
+
+    getBoundingClientRect() {
+      return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) }
+    }
+
+    get nextSibling(): FakeNode | null {
+      if (!this.parentNode) return null
+      const index = this.parentNode.childNodes.indexOf(this)
+      return this.parentNode.childNodes[index + 1] ?? null
+    }
+
+    get textContent(): string {
+      return this.childNodes.map((child) => (child.nodeType === 3 ? child.nodeValue : child.textContent)).join("")
+    }
+
+    set textContent(next: string) {
+      for (const child of this.childNodes) child.parentNode = null
+      this.childNodes = []
+      if (next !== "") this.appendChild(this.ownerDocument.createTextNode(next))
+    }
+
+    appendChild(child: FakeNode): FakeNode {
+      return this.insertBefore(child, null)
+    }
+
+    insertBefore(child: FakeNode, ref: FakeNode | null): FakeNode {
+      if (child.parentNode) child.parentNode.removeChild(child)
+      const index = ref ? this.childNodes.indexOf(ref) : -1
+      this.childNodes.splice(index < 0 ? this.childNodes.length : index, 0, child)
+      child.parentNode = this
+      return child
+    }
+
+    removeChild(child: FakeNode): FakeNode {
+      const index = this.childNodes.indexOf(child)
+      if (index >= 0) this.childNodes.splice(index, 1)
+      child.parentNode = null
+      return child
+    }
+
+    setAttribute(name: string, value: unknown) {
+      this.attributes[name] = String(value)
+      if (name === "disabled") this.disabled = true
+      if (name === "checked") this.checked = true
+      if (name === "type") this.type = String(value)
+    }
+
+    removeAttribute(name: string) {
+      delete this.attributes[name]
+      if (name === "disabled") this.disabled = false
+      if (name === "checked") this.checked = false
+    }
+
+    addEventListener(type: string, listener: (event: FakeEvent) => void) {
+      ;(this.listeners[type] ??= []).push(listener)
+    }
+
+    removeEventListener(type: string, listener: (event: FakeEvent) => void) {
+      this.listeners[type] = (this.listeners[type] ?? []).filter((fn) => fn !== listener)
+    }
+
+    dispatchEvent(event: FakeEvent): boolean {
+      event.target = this
+      const path: FakeNode[] = []
+      let cursor: FakeNode | null = this
+      while (cursor) {
+        path.push(cursor)
+        cursor = cursor.parentNode
+      }
+      for (const node of path) {
+        event.currentTarget = node
+        for (const listener of [...(node.listeners[event.type] ?? [])]) listener.call(node, event)
+        if (event.propagationStopped) break
+      }
+      return !event.defaultPrevented
+    }
+
+    contains(other: FakeNode | null): boolean {
+      let cursor: FakeNode | null = other
+      while (cursor) {
+        if (cursor === this) return true
+        cursor = cursor.parentNode
+      }
+      return false
+    }
+
+    focus() {}
+    blur() {}
+
+    click() {
+      if (!this.disabled) this.dispatchEvent(new FakeEvent("click"))
+    }
+
+    createElement(tag: string): FakeNode {
+      return new FakeNode(1, tag.toUpperCase(), this.ownerDocument)
+    }
+
+    createElementNS(_ns: string, tag: string): FakeNode {
+      return new FakeNode(1, tag.toUpperCase(), this.ownerDocument)
+    }
+
+    createTextNode(text: string): FakeNode {
+      const node = new FakeNode(3, "#text", this.ownerDocument)
+      node.nodeValue = String(text)
+      return node
+    }
+  }
+
+  const doc = new FakeNode(9, "#document", null as unknown as FakeNode)
+  doc.ownerDocument = doc
+  const html = doc.createElement("html")
+  const body = doc.createElement("body")
+  html.appendChild(body)
+  doc.appendChild(html)
+  Object.assign(doc, { documentElement: html, body, activeElement: body, oninput: undefined })
+
+  const win: Record<string, unknown> = {
+    document: doc,
+    HTMLIFrameElement: class {},
+    HTMLElement: FakeNode,
+    Node: FakeNode,
+    Event: FakeEvent,
+    CompositionEvent: FakeEvent,
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis)
+  }
+  Object.assign(doc, { defaultView: win })
+  const storage = new Map<string, string>()
+  const localStorage = {
+    get length() { return storage.size },
+    key: (index: number) => [...storage.keys()][index] ?? null,
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(String(key), String(value)) },
+    removeItem: (key: string) => { storage.delete(key) },
+    clear: () => { storage.clear() }
+  }
+  win.localStorage = localStorage
+  Object.assign(globalThis, {
+    window: win,
+    document: doc,
+    localStorage,
+    Event: FakeEvent,
+    HTMLElement: FakeNode,
+    Node: FakeNode,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0),
+    cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id)
+  })
+})
+
+function makeAccount(id: string, status: BotAccount['status'] = 'online'): BotAccount {
+  return { id, platformId: 'meta-muse', status, handle: `@${id}`, displayName: id }
+}
+
+function makeSchedule(id: string, title: string): MuseSchedule {
+  return {
+    id,
+    title,
+    enabled: true,
+    cadenceLabel: 'Daily',
+    nextRunAtUtc: null,
+    timezone: null
+  } as MuseSchedule
+}
+
+describe('Muse info sections account isolation and status-flip dedup', () => {
+  const originalLocale = usePrefsStore.getState().locale
+  const originalAccounts = useBotStore.getState().accounts
+  const originalBots = useBotStore.getState().bots
+  const originalSelectedBotId = useBotStore.getState().selectedBotId
+  let container: TestNode
+  let root: Root
+
+  beforeEach(() => {
+    usePrefsStore.setState({ locale: 'en' })
+    useBotStore.setState({
+      accounts: { acc_a: makeAccount('acc_a'), acc_b: makeAccount('acc_b') },
+      bots: [],
+      selectedBotId: null
+    })
+    container = document.createElement('div') as unknown as TestNode
+    document.body.appendChild(container as unknown as Node)
+    root = createRoot(container as unknown as Element)
+  })
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount()
+    })
+    ;(container as unknown as Node).parentNode?.removeChild(container as unknown as Node)
+    Reflect.deleteProperty(window, 'electron')
+    flushWorkspacePersistence()
+    usePrefsStore.setState({ locale: originalLocale })
+    useBotStore.setState({
+      accounts: originalAccounts,
+      bots: originalBots,
+      selectedBotId: originalSelectedBotId
+    })
+  })
+
+  it('GoalsSection drops late responses and clears drafts on account switch, dedups status flips, and blocks Enter double-submit', async () => {
+    const slowA = deferred<unknown>()
+    const rpc = vi.fn(async (req: { accountId: string; method: string; params: Record<string, unknown> }) => {
+      if (req.method === 'goals.list') {
+        if (req.accountId === 'acc_a') return slowA.promise
+        return { goals: [{ id: 'g_b', title: 'Account B goal' }] }
+      }
+      return {}
+    })
+    Object.assign(window, { electron: { muse: { rpc } } })
+
+    await act(async () => {
+      root.render(createElement(GoalsSection, { accountId: 'acc_a' }))
+      await Promise.resolve()
+    })
+    expect(rpc).toHaveBeenCalledTimes(1)
+
+    // Status flips among online states must not spam goals.list.
+    await act(async () => {
+      useBotStore.setState((s) => ({ accounts: { ...s.accounts, acc_a: makeAccount('acc_a', 'busy') } }))
+    })
+    await act(async () => {
+      useBotStore.setState((s) => ({ accounts: { ...s.accounts, acc_a: makeAccount('acc_a', 'attention') } }))
+    })
+    expect(rpc).toHaveBeenCalledTimes(1)
+
+    // Type an unsubmitted draft into account A's goal prompt.
+    const promptInputA = findInputByPlaceholder(container, 'Add a long-term goal…')!
+    expect(promptInputA).toBeDefined()
+    await changeInput(promptInputA, 'Unsubmitted goal for A')
+    expect(promptInputA.value).toBe('Unsubmitted goal for A')
+
+    // Switch to account B before A's slow RPC settles.
+    await act(async () => {
+      root.render(createElement(GoalsSection, { accountId: 'acc_b' }))
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('Account B goal')
+    const promptInputB = findInputByPlaceholder(container, 'Add a long-term goal…')!
+    expect(promptInputB.value).toBe('')
+
+    // Account A's stale response must not overwrite B's goals.
+    await act(async () => {
+      slowA.resolve({ goals: [{ id: 'g_a', title: 'Stale account A goal' }] })
+      await slowA.promise
+    })
+    expect(container.textContent).not.toContain('Stale account A goal')
+    expect(container.textContent).toContain('Account B goal')
+
+    // Reconnecting from offline -> online should fetch again.
+    const listCallsBeforeReconnect = rpc.mock.calls.filter(([req]) => req.method === 'goals.list' && req.accountId === 'acc_b').length
+    await act(async () => {
+      useBotStore.setState((s) => ({ accounts: { ...s.accounts, acc_b: makeAccount('acc_b', 'offline') } }))
+    })
+    await act(async () => {
+      useBotStore.setState((s) => ({ accounts: { ...s.accounts, acc_b: makeAccount('acc_b', 'online') } }))
+    })
+    expect(rpc.mock.calls.filter(([req]) => req.method === 'goals.list' && req.accountId === 'acc_b').length).toBe(listCallsBeforeReconnect + 1)
+
+    // Pressing Enter twice quickly while busy must only submit one goal_prompt.
+    const pendingSubmit = deferred<unknown>()
+    rpc.mockImplementation(async (req) => {
+      if (req.method === 'goal_prompt') return pendingSubmit.promise
+      return { goals: [] }
+    })
+    await changeInput(promptInputB, 'New goal')
+    await keyDown(promptInputB, 'Enter')
+    expect(findButton(container, 'Add')!.disabled).toBe(true)
+    await keyDown(promptInputB, 'Enter')
+    expect(rpc.mock.calls.filter(([req]) => req.method === 'goal_prompt')).toHaveLength(1)
+    await act(async () => {
+      pendingSubmit.resolve({})
+      await pendingSubmit.promise
+    })
+  })
+
+  it('SchedulesSection clears schedules/history on account switch, drops stale lists, and dedups online status flips', async () => {
+    const slowA = deferred<MuseSchedule[]>()
+    const listSchedules = vi.fn(async (accountId: string) => {
+      if (accountId === 'acc_a') return slowA.promise
+      return [makeSchedule('sched_b', 'B daily digest')]
+    })
+    const listScheduleRuns = vi.fn(async () => [])
+    Object.assign(window, { electron: { muse: { listSchedules, listScheduleRuns } } })
+
+    await act(async () => {
+      root.render(createElement(SchedulesSection, { accountId: 'acc_a' }))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      useBotStore.setState((s) => ({ accounts: { ...s.accounts, acc_a: makeAccount('acc_a', 'busy') } }))
+    })
+    expect(listSchedules).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      root.render(createElement(SchedulesSection, { accountId: 'acc_b' }))
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('B daily digest')
+
+    await act(async () => {
+      slowA.resolve([makeSchedule('sched_a', 'Stale A schedule')])
+      await slowA.promise
+    })
+    expect(container.textContent).not.toContain('Stale A schedule')
+    expect(container.textContent).toContain('B daily digest')
+  })
+
+  it('SkillsSection dedups online -> busy -> attention flips and resets skills on account switch', async () => {
+    const rpc = vi.fn(async (req: { accountId: string; method: string }) => {
+      if (req.method === 'skills.list') {
+        return { skills: [{ id: `skill_${req.accountId}`, name: `Skill ${req.accountId}` }] }
+      }
+      return {}
+    })
+    Object.assign(window, { electron: { muse: { rpc } } })
+
+    await act(async () => {
+      root.render(createElement(SkillsSection, { accountId: 'acc_a' }))
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('Skill acc_a')
+    expect(rpc).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      useBotStore.setState((s) => ({ accounts: { ...s.accounts, acc_a: makeAccount('acc_a', 'busy') } }))
+      useBotStore.setState((s) => ({ accounts: { ...s.accounts, acc_a: makeAccount('acc_a', 'attention') } }))
+    })
+    expect(rpc).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      root.render(createElement(SkillsSection, { accountId: 'acc_b' }))
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('Skill acc_b')
+    expect(container.textContent).not.toContain('Skill acc_a')
+  })
+
+  it('SessionsSection dedups status flips and clears chat search hits when switching accounts', async () => {
+    const listSessions = vi.fn(async (accountId: string) => [
+      { id: `s_${accountId}`, title: `Session ${accountId}`, updatedAtMs: 1000, archived: false, pinned: false }
+    ])
+    const rpc = vi.fn(async () => ({ results: [{ id: 'm1', text: 'Private A chat snippet' }] }))
+    Object.assign(window, { electron: { muse: { listSessions, rpc } } })
+
+    await act(async () => {
+      root.render(createElement(SessionsSection, { accountId: 'acc_a' }))
+      await Promise.resolve()
+    })
+    expect(listSessions).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      useBotStore.setState((s) => ({ accounts: { ...s.accounts, acc_a: makeAccount('acc_a', 'attention') } }))
+    })
+    expect(listSessions).toHaveBeenCalledTimes(1)
+
+    await changeInput(findInputByPlaceholder(container, 'Search for chat content…')!, 'private')
+    await clickNode(findButton(container, 'Search')!)
+    expect(container.textContent).toContain('Private A chat snippet')
+
+    await act(async () => {
+      root.render(createElement(SessionsSection, { accountId: 'acc_b' }))
+      await Promise.resolve()
+    })
+    expect(container.textContent).not.toContain('Private A chat snippet')
+    expect(findInputByPlaceholder(container, 'Search for chat content…')!.value).toBe('')
+  })
+
+  it('ProxySection clears previous account credentials on switch, ignores stale reads, validates port, and localizes test errors', async () => {
+    const slowA = deferred<MuseProxyView>()
+    const getProxy = vi.fn(async (accountId: string): Promise<MuseProxyView> => {
+      if (accountId === 'acc_a') return slowA.promise
+      return { mode: 'direct', hasPassword: false } as MuseProxyView
+    })
+    const testProxy = vi.fn(async (): Promise<MuseProxyTestResult> => ({
+      ok: false,
+      error: 'Connection refused',
+      checkedAt: Date.now()
+    }))
+    const setProxy = vi.fn(async (): Promise<MuseProxyView> => ({ mode: 'http', hasPassword: false }) as MuseProxyView)
+    Object.assign(window, { electron: { muse: { getProxy, testProxy, setProxy } } })
+
+    await act(async () => {
+      root.render(createElement(ProxySection, { accountId: 'acc_a' }))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      slowA.resolve({ mode: 'socks5', host: '10.0.0.1', port: 1080, username: 'alice', hasPassword: true } as MuseProxyView)
+      await slowA.promise
+    })
+
+    const inputs = () => allNodes(container).filter((n) => n.nodeName === 'INPUT' && n.type !== 'button')
+    const hostInput = () => inputs().find((n) => n.attributes['placeholder']?.includes('paste'))!
+    const passwordInput = () => inputs().find((n) => n.type === 'password')!
+
+    await changeInput(hostInput(), '10.0.0.2')
+    await changeInput(passwordInput(), 'secret-a-password')
+    expect(passwordInput().value).toBe('secret-a-password')
+
+    // Failed test result in English must not carry the hardcoded Chinese prefix "不可用：".
+    await clickNode(findButton(container, 'Test delay')!)
+    expect(container.textContent).toContain('Connection refused')
+    expect(container.textContent).not.toContain('不可用')
+
+    // Out-of-range port must be rejected locally without calling setProxy.
+    const portInput = () => {
+      const all = inputs()
+      return all[all.findIndex((n) => n === hostInput()) + 1]!
+    }
+    await changeInput(portInput(), '70000')
+    await clickNode(findButton(container, 'Save proxy')!)
+    expect(setProxy).not.toHaveBeenCalled()
+
+    // Switching accounts must immediately clear A's host, username, and password draft.
+    const pendingB = deferred<MuseProxyView>()
+    getProxy.mockImplementation(async (accountId: string) => {
+      if (accountId === 'acc_b') return pendingB.promise
+      return { mode: 'direct', hasPassword: false } as MuseProxyView
+    })
+    await act(async () => {
+      root.render(createElement(ProxySection, { accountId: 'acc_b' }))
+      await Promise.resolve()
+    })
+    expect(inputs().find((n) => n.type === 'password')?.value ?? '').toBe('')
+    expect(container.textContent).not.toContain('10.0.0.2')
+
+    await act(async () => {
+      pendingB.resolve({ mode: 'direct', hasPassword: false } as MuseProxyView)
+      await pendingB.promise
+    })
+    expect(findByAriaLabel(container, 'Refresh')).toBeDefined()
+  })
+
+  it('ProxySection does not wedge Save/Test buttons when Refresh is clicked during an in-flight save or test', async () => {
+    const getProxy = vi.fn(async (): Promise<MuseProxyView> => ({ mode: 'http', host: '127.0.0.1', port: 7890, hasPassword: false }))
+    const pendingSave = deferred<MuseProxyView>()
+    const pendingTest = deferred<MuseProxyTestResult>()
+    const setProxy = vi.fn(() => pendingSave.promise)
+    const testProxy = vi.fn(() => pendingTest.promise)
+    Object.assign(window, { electron: { muse: { getProxy, setProxy, testProxy } } })
+
+    await act(async () => {
+      root.render(createElement(ProxySection, { accountId: 'acc_a' }))
+      await Promise.resolve()
+    })
+
+    const refreshBtn = () => findByAriaLabel(container, 'Refresh')!
+    const saveBtn = () => findButton(container, 'Save proxy')!
+    const testBtn = () => allNodes(container).find((n) => n.nodeName === 'BUTTON' && (n.textContent.includes('Test delay') || n.textContent.includes('Testing…')))!
+
+    // Start an in-flight save, then click Refresh before it settles.
+    await act(async () => { saveBtn().click() })
+    expect(saveBtn().disabled).toBe(true)
+    await act(async () => { refreshBtn().click() })
+    await act(async () => {
+      pendingSave.resolve({ mode: 'http', host: '127.0.0.1', port: 7890, hasPassword: false })
+      await pendingSave.promise
+    })
+    expect(saveBtn().disabled).toBe(false)
+    expect(testBtn().disabled).toBe(false)
+
+    // Start an in-flight latency test, then click Refresh before it settles.
+    await act(async () => { testBtn().click() })
+    expect(testBtn().disabled).toBe(true)
+    expect(refreshBtn().disabled).toBe(true)
+    await act(async () => { refreshBtn().click() })
+    await act(async () => {
+      pendingTest.resolve({ ok: true, latencyMs: 12, checkedAt: Date.now() })
+      await pendingTest.promise
+    })
+    expect(testBtn().disabled).toBe(false)
+    expect(saveBtn().disabled).toBe(false)
+  })
+
+  it('ProxySection rejects an unparsed proxy URL with an out-of-range port left in Host instead of falling back to port 80', async () => {
+    expect(validateProxyDraft({ mode: 'http', host: 'http://127.0.0.1:70000' })).toMatch(/1–65535/)
+    expect(validateProxyDraft({ mode: 'socks5', host: '127.0.0.1:70000' })).toMatch(/1–65535/)
+
+    const getProxy = vi.fn(async (): Promise<MuseProxyView> => ({ mode: 'http', host: '127.0.0.1', port: 7890, hasPassword: false }))
+    const setProxy = vi.fn(async (): Promise<MuseProxyView> => ({ mode: 'http', hasPassword: false }))
+    Object.assign(window, { electron: { muse: { getProxy, setProxy } } })
+
+    await act(async () => {
+      root.render(createElement(ProxySection, { accountId: 'acc_a' }))
+      await Promise.resolve()
+    })
+    const hostInput = allNodes(container).find((n) => n.nodeName === 'INPUT' && n.attributes['placeholder']?.includes('paste'))!
+    await changeInput(hostInput, 'http://127.0.0.1:70000')
+    await clickNode(findButton(container, 'Save proxy')!)
+
+    expect(setProxy).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('1–65535')
+  })
+
+  it('GoalsSection and SessionsSection ignore Enter while composing CJK text in an IME', async () => {
+    const listSessions = vi.fn(async () => [])
+    const rpc = vi.fn(async (_req: { accountId: string; method: string; params?: Record<string, unknown> }) => ({ goals: [], results: [] }))
+    Object.assign(window, { electron: { muse: { rpc, listSessions } } })
+
+    await act(async () => {
+      root.render(
+        createElement('div', null,
+          createElement(GoalsSection, { accountId: 'acc_a' }),
+          createElement(SessionsSection, { accountId: 'acc_a' })
+        )
+      )
+      await Promise.resolve()
+    })
+
+    const goalInput = findInputByPlaceholder(container, 'Add a long-term goal…')!
+    const searchInput = findInputByPlaceholder(container, 'Search for chat content…')!
+
+    await changeInput(goalInput, '目標')
+    await fireEvent(goalInput, 'compositionstart')
+    await keyDown(goalInput, 'Enter', { isComposing: true })
+    await keyDown(goalInput, 'Enter', { keyCode: 229 })
+    expect(rpc.mock.calls.filter(([req]) => req.method === 'goal_prompt')).toHaveLength(0)
+    await fireEvent(goalInput, 'compositionend')
+    await keyDown(goalInput, 'Enter')
+    expect(rpc.mock.calls.filter(([req]) => req.method === 'goal_prompt')).toHaveLength(1)
+
+    await changeInput(searchInput, '検索')
+    await keyDown(searchInput, 'Enter', { isComposing: true })
+    await fireEvent(searchInput, 'compositionstart')
+    await keyDown(searchInput, 'Enter', { keyCode: 229 })
+    expect(rpc.mock.calls.filter(([req]) => req.method === 'chat.search')).toHaveLength(0)
+  })
+
+  it('ApprovalsSection fetches pending Sentinel approvals for error and connecting accounts, skipping only offline', async () => {
+    const listApprovals = vi.fn(async (): Promise<MuseApproval[]> => [{
+      id: 'appr_sentinel_1',
+      approvalType: 'network',
+      status: 'pending',
+      title: 'Allow Terminal command?',
+      decisionOptions: ['allow_once', 'deny'],
+      raw: {}
+    }])
+    const getSpy = vi.spyOn(adapterRegistry, 'get').mockReturnValue({
+      listApprovals,
+      subscribe: () => () => {}
+    } as unknown as PlatformAdapter)
+
+    try {
+      await act(async () => {
+        useBotStore.setState({ accounts: { acc_err: makeAccount('acc_err', 'error') } })
+        root.render(createElement(ApprovalsSection, { accountId: 'acc_err' }))
+        await Promise.resolve()
+      })
+      expect(listApprovals).toHaveBeenCalledWith('acc_err')
+      expect(container.textContent).toContain('Allow Terminal command?')
+
+      listApprovals.mockClear()
+      await act(async () => {
+        useBotStore.setState({ accounts: { acc_off: makeAccount('acc_off', 'offline') } })
+        root.render(createElement(ApprovalsSection, { accountId: 'acc_off' }))
+        await Promise.resolve()
+      })
+      expect(listApprovals).not.toHaveBeenCalled()
+    } finally {
+      getSpy.mockRestore()
+    }
+  })
+})

@@ -33,7 +33,9 @@ describe('native display copy', () => {
     ['en-US', 'es', 'Cancelar'],
     ['es-ES', 'en', 'Cancel'],
     ['en-US', 'ko', '취소'],
-    ['ko-KR', 'en', 'Cancel']
+    ['ko-KR', 'en', 'Cancel'],
+    ['en-US', 'ca', 'Cancel·la'],
+    ['ca-ES', 'en', 'Cancel']
   ])('uses the app preference (%s system, %s app)', (system, locale, expected) => {
     getLocale.mockReturnValue(system)
     expect(display.setNativeDisplayLocale(locale)).toBe(true)
@@ -55,6 +57,13 @@ describe('native display copy', () => {
     expect(display.getNativeDisplayLocale()).toBe('es')
     expect(display.nativeDisplayCopy('取消', 'Cancel')).toBe('Cancelar')
     expect(display.nativeDisplayCopy('目录：{0}', 'Directory: {0}', ['/tmp/work'])).toBe('Directorio: /tmp/work')
+  })
+
+  it('localizes native copy into Catalan when the system locale is Catalan', () => {
+    getLocale.mockReturnValue('ca-ES')
+    expect(display.getNativeDisplayLocale()).toBe('ca')
+    expect(display.nativeDisplayCopy('取消', 'Cancel')).toBe('Cancel·la')
+    expect(display.nativeDisplayCopy('目录：{0}', 'Directory: {0}', ['/tmp/work'])).toBe('Directori: /tmp/work')
   })
 
   it('localizes native copy into Korean when the system locale is Korean', () => {

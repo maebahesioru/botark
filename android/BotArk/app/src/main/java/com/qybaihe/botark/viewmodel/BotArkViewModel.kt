@@ -6,7 +6,10 @@ import androidx.lifecycle.viewModelScope
 import com.qybaihe.botark.model.BridgeConnectionState
 import com.qybaihe.botark.model.ConnectionStatus
 import com.qybaihe.botark.model.CreateRoomRequest
+import com.qybaihe.botark.model.DecisionCardFeedback
+import com.qybaihe.botark.model.DecisionRequestTracker
 import com.qybaihe.botark.model.DirectHermesCredential
+import com.qybaihe.botark.model.MOBILE_CAP_DECISIONS
 import com.qybaihe.botark.model.MOBILE_CAP_ROOM_CREATE
 import com.qybaihe.botark.model.MobileOutboundAttachment
 import com.qybaihe.botark.model.MobileWsEnvelope
@@ -18,6 +21,8 @@ import com.qybaihe.botark.model.PendingApprovalItem
 import com.qybaihe.botark.model.PlatformId
 import com.qybaihe.botark.model.SyncedAccount
 import com.qybaihe.botark.model.SyncedBot
+import com.qybaihe.botark.model.SyncedDecision
+import com.qybaihe.botark.model.SyncedDecisionOption
 import com.qybaihe.botark.model.SyncedGroup
 import com.qybaihe.botark.model.SyncedMediaPart
 import com.qybaihe.botark.model.SyncedMessage
@@ -50,6 +55,9 @@ data class BotArkUiState(
     val typingByBotId: Map<String, Boolean> = emptyMap(),
     val pairingBusy: Boolean = false,
     val creatingRoom: Boolean = false,
+    val decidingDecisionIds: Set<String> = emptySet(),
+    val decidingOptionByDecisionId: Map<String, String> = emptyMap(),
+    val decisionFeedback: Map<String, DecisionCardFeedback> = emptyMap(),
     val lastError: String? = null
 ) {
     val pendingApprovals: List<PendingApprovalItem>
@@ -66,6 +74,40 @@ data class BotArkUiState(
             }
             return out
         }
+
+    val supportsDecisionInbox: Boolean
+        get() = connectionState.isBridgeConnected && desktopCapabilities.contains(MOBILE_CAP_DECISIONS)
+
+    val pendingDecisions: List<SyncedDecision>
+        get() = snapshot.decisions.orEmpty()
+            .filter { it.isPending() }
+            .sortedWith(compareBy<SyncedDecision> { it.createdAt }.thenBy { it.id })
+
+    val standalonePendingApprovals: List<PendingApprovalItem>
+        get() {
+            val desktopDecisionKeys = snapshot.decisions.orEmpty()
+                .mapNotNull { decision ->
+                    decision.approvalId?.takeIf { it.isNotEmpty() }?.let { "${decision.accountId}:$it" }
+                }
+                .toSet()
+            return pendingApprovals.filter { item ->
+                "${item.accountId}:${item.approval.id}" !in desktopDecisionKeys &&
+                    (item.accountId.startsWith("acc_and_") ||
+                        directHermesCredentials.any { cred -> cred.accountId == item.accountId })
+            }
+        }
+
+    val inboxBadgeCount: Int
+        get() = if (supportsDecisionInbox) pendingDecisions.size + standalonePendingApprovals.size else pendingApprovals.size
+
+    fun botName(forDecision: SyncedDecision): String {
+        forDecision.botId?.let { botId ->
+            snapshot.bots.firstOrNull { it.id == botId }?.let { return it.name }
+        }
+        snapshot.bots.firstOrNull { it.activeAccountId == forDecision.accountId }?.let { return it.name }
+        snapshot.accounts[forDecision.accountId]?.displayName?.takeIf { it.isNotBlank() }?.let { return it }
+        return forDecision.platform?.displayName ?: forDecision.sourceBadge
+    }
 
     val hasStandaloneBots: Boolean
         get() = directHermesCredentials.isNotEmpty() || snapshot.bots.any { it.isStandaloneWeb }
@@ -158,6 +200,9 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
     private var reconnectAttempt: Int = 0
     private val directJobs = mutableMapOf<String, Job>()
     private val pendingDesktopApprovals = mutableSetOf<Pair<String, String>>()
+    private val pendingDecisionIds = mutableSetOf<String>()
+    private val decisionRequestTracker = DecisionRequestTracker()
+    private val feedbackJobs = mutableMapOf<String, Job>()
 
     init {
         val desktop = vault.loadPairedDesktop()
@@ -264,11 +309,17 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
         reconnectJob = null
         bridge.disconnectWebSocket()
         vault.clearPairedDesktop()
+        pendingDecisionIds.clear()
+        feedbackJobs.values.forEach { it.cancel() }
+        feedbackJobs.clear()
         _uiState.update {
             it.copy(
                 pairedDesktop = null,
                 connectionState = BridgeConnectionState.Unpaired,
-                desktopCapabilities = emptySet()
+                desktopCapabilities = emptySet(),
+                decidingDecisionIds = emptySet(),
+                decidingOptionByDecisionId = emptyMap(),
+                decisionFeedback = emptyMap()
             )
         }
     }
@@ -729,6 +780,91 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun decideDecision(decision: SyncedDecision, option: SyncedDecisionOption) {
+        // Double-tap guard: ignore taps while this decision is already in flight.
+        if (!pendingDecisionIds.add(decision.id)) return
+        val state = _uiState.value
+        val desktop = state.pairedDesktop
+        if (desktop == null || !state.connectionState.isBridgeConnected) {
+            pendingDecisionIds.remove(decision.id)
+            _uiState.update {
+                it.copy(
+                    decisionFeedback = it.decisionFeedback + (decision.id to DecisionCardFeedback.Failed("请连接电脑端 BotArk 后处理决策"))
+                )
+            }
+            return
+        }
+        _uiState.update { st ->
+            val clearedFeedback = if (st.decisionFeedback[decision.id] is DecisionCardFeedback.Failed) {
+                st.decisionFeedback - decision.id
+            } else {
+                st.decisionFeedback
+            }
+            st.copy(
+                decidingDecisionIds = st.decidingDecisionIds + decision.id,
+                decidingOptionByDecisionId = st.decidingOptionByDecisionId + (decision.id to option.id),
+                decisionFeedback = clearedFeedback
+            )
+        }
+        val requestId = decisionRequestTracker.clientRequestId(decision.id, option.id)
+        viewModelScope.launch {
+            try {
+                bridge.decideDecision(desktop, decision.id, option.id, requestId)
+                decisionRequestTracker.clear(decision.id)
+                removeDecisionOptimistically(decision.id)
+                setTemporaryDecisionFeedback(decision.id, DecisionCardFeedback.Resolved(option.displayLabel))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = e.message ?: "决策提交失败"
+                val lowered = message.lowercase()
+                when {
+                    lowered.contains("expired") || lowered.contains("过期") -> {
+                        removeDecisionOptimistically(decision.id)
+                        setTemporaryDecisionFeedback(decision.id, DecisionCardFeedback.Expired)
+                    }
+                    lowered.contains("already") || lowered.contains("no longer pending") || lowered.contains("已被处理") -> {
+                        removeDecisionOptimistically(decision.id)
+                        setTemporaryDecisionFeedback(decision.id, DecisionCardFeedback.AlreadyResolved)
+                    }
+                    else -> {
+                        _uiState.update {
+                            it.copy(decisionFeedback = it.decisionFeedback + (decision.id to DecisionCardFeedback.Failed(message)))
+                        }
+                    }
+                }
+                commandErrorChannel.send(message)
+            } finally {
+                pendingDecisionIds.remove(decision.id)
+                _uiState.update {
+                    it.copy(
+                        decidingDecisionIds = it.decidingDecisionIds - decision.id,
+                        decidingOptionByDecisionId = it.decidingOptionByDecisionId - decision.id
+                    )
+                }
+            }
+        }
+    }
+
+    private fun removeDecisionOptimistically(decisionId: String) {
+        _uiState.update { st ->
+            val next = st.snapshot.decisions?.filterNot { it.id == decisionId }
+            val updated = st.copy(snapshot = st.snapshot.copy(decisions = next))
+            vault.saveSnapshotCache(updated.snapshot)
+            updated
+        }
+    }
+
+    private fun setTemporaryDecisionFeedback(decisionId: String, feedback: DecisionCardFeedback) {
+        feedbackJobs.remove(decisionId)?.cancel()
+        _uiState.update { it.copy(decisionFeedback = it.decisionFeedback + (decisionId to feedback)) }
+        feedbackJobs[decisionId] = viewModelScope.launch {
+            delay(2_500L)
+            feedbackJobs.remove(decisionId)
+            _uiState.update { it.copy(decisionFeedback = it.decisionFeedback - decisionId) }
+        }
+    }
+
     private fun launchDesktopCommand(failure: String, action: suspend () -> Unit) {
         viewModelScope.launch {
             try {
@@ -819,6 +955,12 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
                     val map = state.snapshot.approvals.toMutableMap()
                     map[accId] = pending
                     state.copy(snapshot = state.snapshot.copy(approvals = map))
+                }
+            }
+            "decisions" -> {
+                val decisions = env.decisions ?: return
+                _uiState.update { state ->
+                    state.copy(snapshot = state.snapshot.copy(decisions = decisions))
                 }
             }
         }

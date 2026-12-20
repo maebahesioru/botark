@@ -195,6 +195,32 @@ it('clears cached agents, conversation bindings, and approvals when Cue credenti
   expect(adapter.getBoundAgentId('acc_switch', 'bot_conv')).toBeUndefined()
 })
 
+it.each([false, true])('surfaces agents_quota_exhausted as an actionable quota error (accepted=%s) while keeping account online', async (emitAccepted) => {
+  let emit!: (event: CueTurnEvent) => void
+  const rpc = vi.fn(async (_req: CueRpcRequest & { requestId?: string }): Promise<CueRpcResponse> => {
+    if (emitAccepted) {
+      emit({ type: 'accepted', accountId: 'acc_quota', requestId: _req.requestId!, sessionId: 'sess_quota' })
+    }
+    return { ok: false, status: 429, code: 'agents_quota_exhausted', message: 'Cue 会话额度已用尽' }
+  })
+  vi.stubGlobal('window', {
+    electron: {
+      cue: {
+        onEvent: (listener: typeof emit) => { emit = listener; return () => undefined },
+        rpc
+      }
+    }
+  })
+  const adapter = new CueAdapter()
+  await expect(
+    adapter.sendMessage({ accountId: 'acc_quota', conversationId: 'bot_quota', sessionId: 'sess_quota', text: 'hi' })
+  ).rejects.toMatchObject({
+    code: emitAccepted ? 'no-reply' : 'network',
+    message: 'Cue 会话额度已用尽'
+  })
+  expect(adapter.getStatus('acc_quota')).toBe('online')
+})
+
 it('classifies post-acceptance stream failure as no-reply and post-acceptance abort as AbortError no-reply', async () => {
   let emit!: (event: CueTurnEvent) => void
   let finish!: (response: CueRpcResponse) => void

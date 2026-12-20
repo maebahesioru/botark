@@ -11,6 +11,7 @@ describe('initial display language', () => {
     expect(resolveInitialLocale(['es-ES', 'en-US'])).toBe('es')
     expect(resolveInitialLocale(['fr-FR', 'ES_es'])).toBe('es')
     expect(resolveInitialLocale(['ko-KR', 'en-US'])).toBe('ko')
+    expect(resolveInitialLocale(['fr-FR', 'CA_es', 'en-US'])).toBe('ca')
     expect(resolveInitialLocale(['ko', 'zh-CN'])).toBe('ko')
     expect(resolveInitialLocale(['fr-FR', 'KO_kr'])).toBe('ko')
   })

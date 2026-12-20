@@ -1,0 +1,205 @@
+import { describe, expect, it } from 'vitest'
+import { orcaHash, orcaHistoryHash } from '@shared/orcaHistory'
+import type { ChatMessage } from '@/types'
+import { mergeHydratedMessages, orcaHistory, reconcileOrcaHistory } from './historyNormalizers'
+
+function referenceMatchesHydratedOrcaMessage(prev: ChatMessage, item: ChatMessage, sessionId?: string): boolean {
+  if (prev.role !== item.role || prev.text !== item.text) return false
+  if (prev.id.startsWith('orca_h_')) {
+    if (!sessionId) return prev.id === item.id
+    const hash = orcaHistoryHash(sessionId, item.role === 'user' ? 'user' : 'assistant', item.text)
+    return prev.id.startsWith(`orca_h_${hash}_`)
+  }
+  return prev.id === item.id
+}
+
+function referenceReconcileOrcaHistory(
+  hydrated: ChatMessage[],
+  existing: ChatMessage[],
+  accountId: string,
+  sessionId?: string
+): ChatMessage[] {
+  if (hydrated.length === 0) return hydrated
+  const prev = existing.filter((m) => m.accountId === accountId && m.id.startsWith('orca_'))
+  let overlap = 0
+  const maxOverlap = Math.min(hydrated.length, prev.length)
+  for (let k = 1; k <= maxOverlap; k++) {
+    let matches = true
+    for (let i = 0; i < k; i++) {
+      if (!referenceMatchesHydratedOrcaMessage(prev[prev.length - k + i]!, hydrated[i]!, sessionId)) {
+        matches = false
+        break
+      }
+    }
+    if (matches) overlap = k
+  }
+
+  const nextOccurrence = new Map<string, number>()
+  const occurrenceFor = (hash: string): number => {
+    let next = nextOccurrence.get(hash)
+    if (next === undefined) {
+      next = 0
+      const prefix = `orca_h_${hash}_`
+      for (const m of existing) {
+        if (m.accountId !== accountId || !m.id.startsWith(prefix)) continue
+        const n = Number(m.id.slice(prefix.length))
+        if (Number.isInteger(n) && n >= next) next = n + 1
+      }
+    }
+    nextOccurrence.set(hash, next + 1)
+    return next
+  }
+
+  let prevCreatedAt: number | undefined
+  return hydrated.map((item, idx) => {
+    if (idx < overlap) {
+      const known = prev[prev.length - overlap + idx]!
+      prevCreatedAt = known.createdAt
+      return { ...item, id: known.id, createdAt: known.createdAt }
+    }
+    let id = item.id
+    if (sessionId && item.id.startsWith('orca_h_')) {
+      const hash = orcaHistoryHash(sessionId, item.role === 'user' ? 'user' : 'assistant', item.text)
+      id = `orca_h_${hash}_${occurrenceFor(hash)}`
+    }
+    const createdAt = Math.max(item.createdAt, (prevCreatedAt ?? 0) + 1)
+    prevCreatedAt = createdAt
+    return { ...item, id, createdAt }
+  })
+}
+
+function makeRng(seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    return state / 0x1_0000_0000
+  }
+}
+
+function windowRows(rows: Array<{ role: 'user' | 'assistant'; text: string }>, sessionId: string) {
+  const counts = new Map<string, number>()
+  return rows.map((r) => {
+    const hash = orcaHistoryHash(sessionId, r.role, r.text)
+    const n = counts.get(hash) ?? 0
+    counts.set(hash, n + 1)
+    return { id: `orca_h_${hash}_${n}`, role: r.role, text: r.text }
+  })
+}
+
+describe('orcaHistoryHash', () => {
+  it('matches orcaHash of the concatenated key across sessions, Unicode text, and prefix cache eviction', () => {
+    const texts = ['', 'ok', 'Hello 中文 🚀\n\n**bold** `.repeat()`'.repeat(20)]
+    for (let i = 0; i < 80; i++) {
+      const sessionId = i % 9 === 0 ? undefined : `sess_${i}`
+      for (const role of ['user', 'assistant'] as const) {
+        for (const text of texts) {
+          expect(orcaHistoryHash(sessionId, role, text)).toBe(orcaHash(`${sessionId ?? ''}|${role}|${text}`))
+        }
+      }
+    }
+    for (let i = 0; i < 300; i++) {
+      const text = `turn_${i}`
+      expect(orcaHistoryHash('lru-session', 'assistant', text)).toBe(orcaHash(`lru-session|assistant|${text}`))
+    }
+    expect(orcaHistoryHash('lru-session', 'assistant', 'turn_0')).toBe(orcaHash('lru-session|assistant|turn_0'))
+    expect(orcaHistoryHash('lru-session', 'assistant', 'turn_299')).toBe(orcaHash('lru-session|assistant|turn_299'))
+    for (let i = 0; i < 8; i++) {
+      orcaHistoryHash(`pinned_${i}`, 'user', 'seed')
+    }
+    orcaHistoryHash('pinned_0', 'user', 'seed')
+    for (let i = 8; i < 16; i++) {
+      orcaHistoryHash(`pinned_${i}`, 'user', 'seed')
+    }
+    for (let i = 0; i < 16; i++) {
+      expect(orcaHistoryHash(`pinned_${i}`, 'user', 'seed')).toBe(orcaHash(`pinned_${i}|user|seed`))
+    }
+  })
+})
+
+describe('reconcileOrcaHistory', () => {
+  it('matches the reference suffix-overlap reconciler across sliding windows and edge cases', () => {
+    const rng = makeRng(7)
+    const accountId = 'acc_orca'
+    const botId = 'bot_orca'
+    const texts = ['ok', 'ok', 'hi', 'thanks', 'ok', 'Long **markdown** reply with `code`. '.repeat(10)]
+    const transcript = Array.from({ length: 600 }, (_, i) => ({
+      role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      text: texts[Math.floor(rng() * texts.length)]!
+    }))
+
+    for (const sessionId of ['chat-home', undefined] as const) {
+      let existing: ChatMessage[] = []
+      for (let end = 20; end <= transcript.length; end += 17) {
+        const rows = transcript.slice(Math.max(0, end - 60), end)
+        const hydrated = orcaHistory(windowRows(rows, sessionId ?? 'unused'), botId, accountId)!
+        const actual = reconcileOrcaHistory(hydrated, existing, accountId, sessionId)
+        const expected = referenceReconcileOrcaHistory(hydrated, existing, accountId, sessionId)
+        expect(actual).toEqual(expected)
+        existing = mergeHydratedMessages(existing, actual)
+      }
+    }
+  })
+
+  it('handles all-identical messages, provisional ids, malformed suffixes, and cross-account noise identically', () => {
+    const accountId = 'acc'
+    const botId = 'bot'
+    const sessionId = 'sess'
+    const okHash = orcaHistoryHash(sessionId, 'user', 'ok')
+    const existing: ChatMessage[] = [
+      { id: `orca_h_${okHash}_`, botId, accountId, role: 'user', text: 'ok', createdAt: 1 },
+      { id: `orca_h_${okHash}_-3`, botId, accountId, role: 'user', text: 'ok', createdAt: 2 },
+      { id: `orca_h_${okHash}_abc`, botId, accountId, role: 'user', text: 'ok', createdAt: 3 },
+      { id: `orca_h_${okHash}_4`, botId, accountId: 'other', role: 'user', text: 'ok', createdAt: 4 },
+      { id: 'orca_local_1', botId, accountId, role: 'bot', text: 'reply', createdAt: 5 },
+      ...Array.from({ length: 30 }, (_, i) => ({
+        id: `orca_h_${okHash}_${i}`, botId, accountId, role: 'user' as const, text: 'ok', createdAt: 10 + i
+      }))
+    ]
+    const hydrated: ChatMessage[] = [
+      ...Array.from({ length: 25 }, (_, i) => ({
+        id: `orca_h_${okHash}_${i}`, botId, accountId, role: 'user' as const, text: 'ok', createdAt: 100 + i
+      })),
+      { id: 'local_prov', botId, accountId, role: 'bot', text: 'reply', createdAt: 200 },
+      { id: `orca_h_${okHash}_0`, botId, accountId, role: 'user', text: 'ok', createdAt: 201 },
+      { id: `orca_h_${okHash}_1`, botId, accountId, role: 'user', text: 'ok', createdAt: 202 }
+    ]
+    expect(reconcileOrcaHistory(hydrated, existing, accountId, sessionId)).toEqual(
+      referenceReconcileOrcaHistory(hydrated, existing, accountId, sessionId)
+    )
+    expect(reconcileOrcaHistory([], existing, accountId, sessionId)).toEqual([])
+    expect(reconcileOrcaHistory(hydrated, [], accountId, sessionId)).toEqual(
+      referenceReconcileOrcaHistory(hydrated, [], accountId, sessionId)
+    )
+  })
+})
+
+describe('mergeHydratedMessages ordering and fallback matching', () => {
+  it('sorts out-of-order hydrated timestamps even when no local messages are kept', () => {
+    const accountId = 'acc'
+    const botId = 'bot'
+    const existing: ChatMessage[] = [
+      { id: 'h1', botId, accountId, role: 'user', text: 'first', createdAt: 10, delivery: 'sent' }
+    ]
+    const hydrated: ChatMessage[] = [
+      { id: 'h3', botId, accountId, role: 'bot', text: 'third', createdAt: 30 },
+      { id: 'h1', botId, accountId, role: 'user', text: 'first', createdAt: 10, delivery: 'sent' },
+      { id: 'h2', botId, accountId, role: 'bot', text: 'second', createdAt: 20 }
+    ]
+    expect(mergeHydratedMessages(existing, hydrated).map((m) => m.id)).toEqual(['h1', 'h2', 'h3'])
+  })
+
+  it('matches local optimistic turns by role and trimmed text without duplicating them', () => {
+    const accountId = 'acc'
+    const botId = 'bot'
+    const before: ChatMessage[] = [
+      { id: 'msg_local', botId, accountId, role: 'user', text: '  hello world  ', createdAt: 1_000, delivery: 'sent' }
+    ]
+    const live: ChatMessage = { id: 'live_1', botId, accountId, role: 'bot', text: 'streaming reply', createdAt: 2_000 }
+    const hydrated: ChatMessage[] = [
+      { id: 'remote_1', botId, accountId, role: 'user', text: 'hello world', createdAt: 1_050, delivery: 'sent' },
+      { id: 'remote_2', botId, accountId, role: 'bot', text: 'remote answer', createdAt: 1_900 }
+    ]
+    const merged = mergeHydratedMessages([...before, live], hydrated, before)
+    expect(merged.map((m) => m.id)).toEqual(['remote_1', 'remote_2', 'live_1'])
+  })
+})

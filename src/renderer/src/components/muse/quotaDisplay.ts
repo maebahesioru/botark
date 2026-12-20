@@ -112,3 +112,87 @@ export function describeMuseQuotaError(
       return desktopCopy("获取 Muse 额度失败{0}，请稍后重试", "Couldn't fetch Muse usage{0}. Try again shortly.", [statusSuffix])
   }
 }
+
+export const LOW_QUOTA_REMAINING_RATIO = 0.2
+
+export type MuseQuotaLevel = 'ok' | 'low' | 'exhausted' | 'unknown'
+
+export interface MuseQuotaSummary {
+  level: MuseQuotaLevel
+  /** 0..1 when metered or unlimited; undefined when the provider did not report usage. */
+  remainingRatio?: number
+  /** Epoch milliseconds; Muse reports `resetsAt` in Unix seconds. */
+  resetAt?: number
+  tierName?: string
+  stale: boolean
+  unlimited: boolean
+  rateLimited: boolean
+}
+
+/** Normalize Unix seconds or milliseconds to epoch milliseconds. */
+export function normalizeResetEpochMs(value: number | null | undefined): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined
+  return value < 1_000_000_000_000 ? Math.round(value * 1000) : Math.round(value)
+}
+
+const EXHAUSTED_QUOTA_STATUS_RE = /\b(?:exhausted|depleted|insufficient|blocked|over_limit|rate_limited|limited)\b/i
+
+/**
+ * Summarize a Muse quota snapshot without inventing precision: `UNKNOWN` usage
+ * or a failed fetch stays `unknown` (except an explicit HTTP 429 rate limit).
+ */
+export function summarizeMuseQuotaSnapshot(snap: MuseQuotaSnapshot | null | undefined): MuseQuotaSummary {
+  if (!snap) {
+    return { level: 'unknown', stale: false, unlimited: false, rateLimited: false }
+  }
+  const rateLimited = snap.errorStatus === 429 || /\b429\b/.test(snap.error ?? '')
+  const sub = snap.subscription
+  if (!sub) {
+    return {
+      level: rateLimited ? 'exhausted' : 'unknown',
+      stale: snap.stale,
+      unlimited: false,
+      rateLimited
+    }
+  }
+  const usage = sub.usage
+  const resetAt = normalizeResetEpochMs(usage.resetsAt)
+  const tierName = sub.tier.name.trim() || undefined
+  if (usage.state === 'UNLIMITED') {
+    return {
+      level: 'ok',
+      remainingRatio: 1,
+      ...(resetAt !== undefined ? { resetAt } : {}),
+      ...(tierName ? { tierName } : {}),
+      stale: snap.stale,
+      unlimited: true,
+      rateLimited: false
+    }
+  }
+  if (usage.state === 'UNKNOWN') {
+    return {
+      level: rateLimited ? 'exhausted' : 'unknown',
+      ...(resetAt !== undefined ? { resetAt } : {}),
+      ...(tierName ? { tierName } : {}),
+      stale: snap.stale,
+      unlimited: false,
+      rateLimited
+    }
+  }
+  const percentUsed = Math.max(0, Math.min(100, Number.isFinite(usage.percentUsed) ? usage.percentUsed : 0))
+  const remainingRatio = Math.round(Math.max(0, Math.min(1, (100 - percentUsed) / 100)) * 10_000) / 10_000
+  const exhausted =
+    rateLimited ||
+    percentUsed >= 100 ||
+    remainingRatio <= 0 ||
+    EXHAUSTED_QUOTA_STATUS_RE.test(usage.quotaStatus)
+  return {
+    level: exhausted ? 'exhausted' : remainingRatio <= LOW_QUOTA_REMAINING_RATIO ? 'low' : 'ok',
+    remainingRatio,
+    ...(resetAt !== undefined ? { resetAt } : {}),
+    ...(tierName ? { tierName } : {}),
+    stale: snap.stale,
+    unlimited: false,
+    rateLimited
+  }
+}

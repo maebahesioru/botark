@@ -163,6 +163,22 @@ describe('collectNeedsYou', () => {
     expect(items[0]).toMatchObject({ kind: 'failed', messageId: 'latest-failed', at: 70 })
   })
 
+  it('does not report superseded turns as failed while a newer message is still sending', () => {
+    const items = collectNeedsYou({
+      bots: [bot('muse')],
+      accounts: {},
+      messages: {
+        muse: [
+          chatMessage('superseded-turn', 'muse', 'user', 'First question', 10, { delivery: 'superseded' }),
+          chatMessage('follow-up', 'muse', 'user', 'Follow-up', 20, { delivery: 'sending' })
+        ]
+      },
+      rooms: [],
+      roomErrors: {}
+    })
+    expect(items).toEqual([])
+  })
+
   it('surfaces only the latest failure in a retry streak and keeps a prior failure while a new turn is still sending', () => {
     const failedTwice = collectNeedsYou({
       bots: [bot('muse')],

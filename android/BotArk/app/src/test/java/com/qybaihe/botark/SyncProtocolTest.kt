@@ -4,7 +4,10 @@ import com.qybaihe.botark.model.BridgeConnectionState
 import com.qybaihe.botark.model.ConnectionStatus
 import com.qybaihe.botark.model.CreateRoomApiResponse
 import com.qybaihe.botark.model.CreateRoomRequest
+import com.qybaihe.botark.model.DecideDecisionApiResponse
+import com.qybaihe.botark.model.DecisionRequestTracker
 import com.qybaihe.botark.model.DirectHermesCredential
+import com.qybaihe.botark.model.MOBILE_CAP_DECISIONS
 import com.qybaihe.botark.model.MOBILE_CAP_ROOM_CREATE
 import com.qybaihe.botark.model.MobileWsEnvelope
 import com.qybaihe.botark.model.PairApiResponse
@@ -13,7 +16,10 @@ import com.qybaihe.botark.model.PairingPayload
 import com.qybaihe.botark.model.PlatformId
 import com.qybaihe.botark.model.RoomCreateRequestTracker
 import com.qybaihe.botark.model.SyncedAccount
+import com.qybaihe.botark.model.SyncedApproval
 import com.qybaihe.botark.model.SyncedBot
+import com.qybaihe.botark.model.SyncedDecision
+import com.qybaihe.botark.model.SyncedDecisionOption
 import com.qybaihe.botark.model.SyncedMessage
 import com.qybaihe.botark.model.SyncedRoom
 import com.qybaihe.botark.model.SyncedRoomMember
@@ -357,4 +363,140 @@ class SyncProtocolTest {
             reopenedSheet.clientRequestId("评审", "开始", listOf("b1", "b2"), CreateRoomRequest.MODE_AUTO, 8)
         )
     }
+
+    @Test
+    fun decisionsCapabilityDecodesUnifiedDecisionsAndToleratesLegacySnapshots() {
+        val json = Json { ignoreUnknownKeys = true }
+        val legacyRaw = """
+            {"version":1,"updatedAtMs":1,"hostName":"Mac","approvals":{"acc_1":[{"id":"a1","title":"Allow?"}]}}
+        """.trimIndent()
+        val legacy = json.decodeFromString<WorkspaceSnapshot>(legacyRaw)
+        assertNull(legacy.decisions)
+        assertNull(legacy.approvals["acc_1"]?.first()?.decisionOptionDetails)
+
+        val decisionsRaw = """
+            {
+              "version": 1,
+              "updatedAtMs": 100,
+              "hostName": "Mac",
+              "approvals": {
+                "acc_m1": [{
+                  "id": "appr_1", "status": "pending", "title": "Share?",
+                  "hasExplicitTitle": true, "createdAt": 90,
+                  "decisionOptionDetails": [{"kind": "allow_always", "scope": "destination_domain"}]
+                }]
+              },
+              "decisions": [
+                {
+                  "id": "muse-sentinel:acc_m1:appr_1", "source": "muse-sentinel",
+                  "botId": "bot_m1", "accountId": "acc_m1", "platformId": "meta-muse",
+                  "title": "Share?", "createdAt": 90, "expiresAt": 9999999999999, "status": "pending",
+                  "options": [
+                    {"id": "allow_always:destination_domain", "label": "Always allow this site", "style": "primary", "decision": "allow_always", "scope": "destination_domain"},
+                    {"id": "deny", "label": "Deny", "style": "danger", "decision": "deny"}
+                  ]
+                },
+                {
+                  "id": "internal:future:1", "source": "internal", "accountId": "", "platformId": "future-platform",
+                  "title": "Confirm?", "createdAt": 10, "expiresAt": 1, "status": "pending", "options": []
+                }
+              ]
+            }
+        """.trimIndent()
+        val decoded = json.decodeFromString<WorkspaceSnapshot>(decisionsRaw)
+        assertEquals(2, decoded.decisions?.size)
+        val first = decoded.decisions!!.first()
+        assertTrue(first.isPending(nowMs = 100.0))
+        assertEquals(PlatformId.META_MUSE, first.platform)
+        assertEquals("Muse Sentinel", first.sourceBadge)
+        assertEquals("destination_domain", first.options[0].scope)
+        val second = decoded.decisions!!.last()
+        assertNull(second.platform)
+        assertFalse(second.isPending(nowMs = 100.0))
+        assertEquals("destination_domain", decoded.approvals["acc_m1"]?.first()?.decisionOptionDetails?.first()?.scope)
+
+        val ws = json.decodeFromString<MobileWsEnvelope>(
+            """{"type":"decisions","decisions":[{"id":"hermes:acc_h:1","source":"hermes","accountId":"acc_h","platformId":"hermes","title":"Run?","createdAt":1,"status":"pending"}]}"""
+        )
+        assertEquals("hermes:acc_h:1", ws.decisions?.first()?.id)
+    }
+
+    @Test
+    fun decisionRequestTrackerReusesIdAcrossRetriesAndGatesUiStateByCapability() {
+        val tracker = DecisionRequestTracker()
+        val first = tracker.clientRequestId("d1", "allow_once")
+        assertTrue(first.startsWith("and_decide_"))
+        assertEquals(first, tracker.clientRequestId("d1", "allow_once"))
+        assertNotEquals(first, tracker.clientRequestId("d1", "deny"))
+        assertNotEquals(first, tracker.clientRequestId("d2", "allow_once"))
+        tracker.clear("d1")
+        assertNotEquals(first, tracker.clientRequestId("d1", "allow_once"))
+
+        val expired = jsonError("decision_expired")
+        assertEquals("decision_expired", expired.code)
+        assertFalse(expired.ok)
+
+        val now = System.currentTimeMillis().toDouble()
+        val snap = WorkspaceSnapshot(
+            approvals = mapOf("acc_h" to listOf(SyncedApproval(id = "a1", title = "Legacy approval"))),
+            decisions = listOf(
+                SyncedDecision(
+                    id = "hermes:acc_h:a1", source = "hermes", accountId = "acc_h", platformId = "hermes",
+                    title = "Run?", createdAt = now - 1000, status = "pending",
+                    options = listOf(SyncedDecisionOption(id = "allow_once", label = "Allow once", style = "primary"))
+                ),
+                SyncedDecision(
+                    id = "hermes:acc_h:old", source = "hermes", accountId = "acc_h", platformId = "hermes",
+                    title = "Old", createdAt = now - 2000, expiresAt = now - 10, status = "pending"
+                )
+            )
+        )
+        val legacyDesktopState = BotArkUiState(
+            snapshot = snap,
+            connectionState = BridgeConnectionState.Connected("Mac", "127.0.0.1"),
+            desktopCapabilities = setOf(MOBILE_CAP_ROOM_CREATE)
+        )
+        assertFalse(legacyDesktopState.supportsDecisionInbox)
+        assertEquals(1, legacyDesktopState.inboxBadgeCount)
+
+        val decisionsState = legacyDesktopState.copy(
+            desktopCapabilities = setOf(MOBILE_CAP_ROOM_CREATE, MOBILE_CAP_DECISIONS)
+        )
+        assertTrue(decisionsState.supportsDecisionInbox)
+        assertEquals(listOf("hermes:acc_h:a1"), decisionsState.pendingDecisions.map { it.id })
+        assertEquals(1, decisionsState.inboxBadgeCount)
+    }
+
+    @Test
+    fun standalonePendingApprovalsExcludeDesktopDecisionsWhenDirectCredentialsSynced() {
+        val snapshot = WorkspaceSnapshot(
+            approvals = mapOf(
+                "acc_desktop_hermes" to listOf(SyncedApproval(id = "req_shared", status = "pending", title = "Shared desktop approval")),
+                "acc_and_hermes_local" to listOf(SyncedApproval(id = "req_local", status = "pending", title = "Phone-local approval"))
+            ),
+            decisions = listOf(
+                SyncedDecision(
+                    id = "hermes:acc_desktop_hermes:req_shared", source = "hermes",
+                    accountId = "acc_desktop_hermes", platformId = "hermes", approvalId = "req_shared",
+                    title = "Shared desktop approval", createdAt = 1.0, status = "pending",
+                    options = listOf(SyncedDecisionOption(id = "allow_once", label = "Allow once"))
+                )
+            )
+        )
+        val state = BotArkUiState(
+            snapshot = snapshot,
+            directHermesCredentials = listOf(
+                DirectHermesCredential(accountId = "acc_desktop_hermes", baseUrl = "http://127.0.0.1:8642"),
+                DirectHermesCredential(accountId = "acc_and_hermes_local", baseUrl = "http://127.0.0.1:8643")
+            ),
+            connectionState = BridgeConnectionState.Connected("Mac", "127.0.0.1"),
+            desktopCapabilities = setOf(MOBILE_CAP_DECISIONS)
+        )
+        assertEquals(listOf("hermes:acc_desktop_hermes:req_shared"), state.pendingDecisions.map { it.id })
+        assertEquals(listOf("acc_and_hermes_local::req_local"), state.standalonePendingApprovals.map { it.id })
+        assertEquals(2, state.inboxBadgeCount)
+    }
+
+    private fun jsonError(code: String): DecideDecisionApiResponse =
+        Json { ignoreUnknownKeys = true }.decodeFromString("""{"ok":false,"code":"$code","message":"err"}""")
 }

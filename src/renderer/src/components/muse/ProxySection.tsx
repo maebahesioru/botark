@@ -1,7 +1,7 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Activity, CheckCircle2, Loader2, ShieldCheck, XCircle } from 'lucide-react'
-import type { MuseProxyMode, MuseProxyTestResult, MuseProxyView } from '@shared/ipc'
+import type { MuseProxyConfigInput, MuseProxyMode, MuseProxyTestResult, MuseProxyView } from '@shared/ipc'
 import { EmptyLine, Section } from '@/components/info/Section'
 import { Button } from '@/components/ui/Button'
 import { TextInput } from '@/components/ui/Field'
@@ -25,6 +25,33 @@ function safeDecode(value: string): string {
   } catch {
     return value
   }
+}
+
+function isValidPort(raw: string | undefined): boolean {
+  if (!raw || !/^\d+$/.test(raw)) return false
+  const port = Number(raw)
+  return Number.isInteger(port) && port >= 1 && port <= 65535
+}
+
+export function validateProxyDraft(input: MuseProxyConfigInput): string | undefined {
+  if (input.mode === 'direct') return undefined
+  const rawHost = input.host?.trim() ?? ''
+  const port = input.port ?? (input.mode === 'https' ? 443 : input.mode === 'http' ? 80 : undefined)
+  const portError = t('Proxy host and port (1–65535) are required')
+  if (!rawHost) return portError
+  // Reject unparsed proxy URLs or `host:port` strings (e.g. `http://127.0.0.1:70000`)
+  // instead of letting a defaulted port 80/443 carry them to main's generic host error.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(rawHost) || rawHost.includes('@') || (rawHost.includes(':') && !/^\[[^\]]+\]$/.test(rawHost))) {
+    if (!parseInlineProxyInput(rawHost, input.mode)) {
+      const authority = rawHost.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^[^@]*@/, '')
+      return /:\d*(?:[/?#]|$)/.test(authority) ? portError : t('Invalid proxy host')
+    }
+  }
+  if (/[\s/@\\?#]/.test(rawHost)) return t('Invalid proxy host')
+  if (!Number.isInteger(port) || (port ?? 0) < 1 || (port ?? 0) > 65535) {
+    return portError
+  }
+  return undefined
 }
 
 /**
@@ -73,14 +100,20 @@ export function parseInlineProxyInput(
       const tail = hostPort.slice(closeIdx + 1)
       if (tail.startsWith(':')) {
         const parts = tail.slice(1).split(':')
-        if (/^\d+$/.test(parts[0] ?? '')) port = parts[0]
+        if (parts[0] !== undefined) {
+          if (!isValidPort(parts[0])) return null
+          port = parts[0]
+        }
         if (parts.length > 1) extraUser = parts[1]
         if (parts.length > 2) extraPass = parts.slice(2).join(':')
+      } else if (tail) {
+        return null
       }
     } else {
       const parts = hostPort.split(':')
       host = parts[0]!.trim()
-      if (parts.length >= 2 && /^\d+$/.test(parts[1] ?? '')) {
+      if (parts.length >= 2 && parts[1] !== undefined) {
+        if (!isValidPort(parts[1])) return null
         port = parts[1]
         if (parts.length > 2) extraUser = parts[2]
         if (parts.length > 3) extraPass = parts.slice(3).join(':')
@@ -114,7 +147,7 @@ export function parseInlineProxyInput(
     if (colonIdx <= 0) return null
     const h = hostPort.slice(0, colonIdx).trim()
     const p = hostPort.slice(colonIdx + 1).trim()
-    if (!h || !/^\d+$/.test(p)) return null
+    if (!h || !isValidPort(p)) return null
     const cIdx = authPart.indexOf(':')
     return {
       mode: fallbackMode,
@@ -127,7 +160,8 @@ export function parseInlineProxyInput(
 
   if (!trimmed.startsWith('[')) {
     const parts = trimmed.split(':')
-    if (parts.length >= 2 && /^\d+$/.test(parts[1] ?? '')) {
+    if (parts.length >= 2 && parts[1] !== undefined && /^\d+$/.test(parts[1])) {
+      if (!parts[0]!.trim() || !isValidPort(parts[1])) return null
       return {
         mode: fallbackMode,
         host: parts[0]!.trim(),
@@ -146,6 +180,10 @@ export function parseInlineProxyInput(
  * Password stored via OS Keychain (`safeStorage`) with fail-closed leak protection.
  */
 export function ProxySection({ accountId }: { accountId: string }) {
+  return <AccountProxySection key={accountId} accountId={accountId} />
+}
+
+function AccountProxySection({ accountId }: { accountId: string }) {
   useDesktopLocale()
   const platformId = useBotStore((s) => s.accounts[accountId]?.platformId)
   const [view, setView] = useState<MuseProxyView | null>(null)
@@ -160,18 +198,31 @@ export function ProxySection({ accountId }: { accountId: string }) {
   const [testResult, setTestResult] = useState<MuseProxyTestResult | null>(null)
   const [error, setError] = useState<string>()
   const [hint, setHint] = useState<string>()
+  const refreshRequest = useRef(0)
+  const mutationRequest = useRef(0)
+  const mutating = useRef(false)
+  const mounted = useRef(false)
+
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const refresh = useCallback(async () => {
+    if (!mounted.current || mutating.current) return
     const muse = getBridge()?.muse
     if (!muse?.getProxy) {
       setView(null)
       return
     }
+    const version = ++refreshRequest.current
+    const current = () => mounted.current && refreshRequest.current === version && !mutating.current
     setLoading(true)
     setError(undefined)
     setTestResult(null)
     try {
       const next = await muse.getProxy(accountId)
+      if (!current()) return
       setView(next)
       setMode(next.mode)
       setHost(next.host || '')
@@ -179,14 +230,19 @@ export function ProxySection({ accountId }: { accountId: string }) {
       setUsername(next.username || '')
       setPassword('')
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (current()) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setLoading(false)
+      if (mounted.current && refreshRequest.current === version) setLoading(false)
     }
   }, [accountId])
 
   useEffect(() => {
     void refresh()
+    return () => {
+      refreshRequest.current++
+      mutationRequest.current++
+      mutating.current = false
+    }
   }, [refresh])
 
   const handleHostChange = (rawValue: string) => {
@@ -206,42 +262,66 @@ export function ProxySection({ accountId }: { accountId: string }) {
     setHost(rawValue)
   }
 
-  const buildDraftInput = () => ({
+  const buildDraftInput = (): MuseProxyConfigInput => ({
     mode,
     host: host.trim() || undefined,
-    port: port.trim() ? Number(port) : mode === 'https' ? 443 : undefined,
+    port: port.trim() ? Number(port) : mode === 'https' ? 443 : mode === 'http' ? 80 : undefined,
     username: username.trim() || undefined,
     password: password || undefined
   })
 
   const runTest = async () => {
     const muse = getBridge()?.muse
-    if (!muse?.testProxy) return
+    if (!muse?.testProxy || testing || saving) return
+    const draft = buildDraftInput()
+    const validationError = validateProxyDraft(draft)
+    if (validationError) {
+      setError(validationError)
+      setTestResult(null)
+      return
+    }
+    const version = ++mutationRequest.current
+    const current = () => mounted.current && mutationRequest.current === version
+    mutating.current = true
     setTesting(true)
     setError(undefined)
     setTestResult(null)
     try {
-      const res = await muse.testProxy(accountId, buildDraftInput())
-      setTestResult(res)
+      const res = await muse.testProxy(accountId, draft)
+      if (current()) setTestResult(res)
     } catch (err) {
-      setTestResult({
-        ok: false,
-        error: err instanceof Error ? err.message : String(err),
-        checkedAt: Date.now()
-      })
+      if (current()) {
+        setTestResult({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+          checkedAt: Date.now()
+        })
+      }
     } finally {
-      setTesting(false)
+      if (current()) mutating.current = false
+      if (mounted.current) setTesting(false)
     }
   }
 
   const save = async () => {
     const muse = getBridge()?.muse
-    if (!muse?.setProxy) return
+    if (!muse?.setProxy || saving || testing) return
+    const draft = buildDraftInput()
+    const validationError = validateProxyDraft(draft)
+    if (validationError) {
+      setError(validationError)
+      setHint(undefined)
+      return
+    }
+    const version = ++mutationRequest.current
+    const current = () => mounted.current && mutationRequest.current === version
+    mutating.current = true
     setSaving(true)
     setError(undefined)
     setHint(undefined)
     try {
-      const next = await muse.setProxy(accountId, buildDraftInput())
+      const next = await muse.setProxy(accountId, draft)
+      if (!current()) return
       setView(next)
       setMode(next.mode)
       setHost(next.host || '')
@@ -254,9 +334,10 @@ export function ProxySection({ accountId }: { accountId: string }) {
           : desktopCopy("独立代理已加密生效（钥匙串锁定异常时自动阻断直连防泄漏）", "Dedicated proxy is active. If saved credentials can’t be unlocked, direct connections are blocked.")
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (current()) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setSaving(false)
+      if (current()) mutating.current = false
+      if (mounted.current) setSaving(false)
     }
   }
 
@@ -271,7 +352,7 @@ export function ProxySection({ accountId }: { accountId: string }) {
   return (
     <Section
       title={t('Account proxy')}
-      action={<RefreshButton loading={loading} onClick={() => void refresh()} />}
+      action={<RefreshButton loading={loading} disabled={saving || testing} onClick={() => void refresh()} />}
     >
       {error && <p className="pb-1 text-[12px] text-status-error">{desktopNotice(error)}</p>}
       {hint && <p className="pb-1 text-[12px] text-ink-secondary">{desktopNotice(hint)}</p>}
@@ -368,7 +449,7 @@ export function ProxySection({ accountId }: { accountId: string }) {
                   ]
                     .filter(Boolean)
                     .join(' · ')
-                : `不可用：${testResult.error || desktopCopy("连接失败", "Connection failed")}`}
+                : desktopCopy("不可用：{0}", "Unavailable: {0}", [testResult.error || desktopCopy("连接失败", "Connection failed")])}
             </span>
           </div>
         )}

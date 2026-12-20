@@ -281,7 +281,7 @@ Sentinel decide / 列表形状：`samples/approval_*.json`（前文 Allow 抓包
 
 源码：`js/3elf2yytnj4zr.js`。
 
-- **Heartbeat**：每 **30s** probe；**10s** 超时 → `close(4002,"heartbeat timeout")`
+- **Heartbeat**：官方 Web 端每 **30s** probe、**10s** 超时 → `close(4002,"heartbeat timeout")`；BotArk 放宽为每 **20s** probe，至少 **60s** 无任何 pong/入站帧才判定超时（#223）
 - **Backoff**：`delay(attempt e, trusted t)` =  
   `e < 40*t ? 1000 : round(min((t?1000:200)*1.5^max(0,e-40t), 8000)*(1+0.2*random))`
 - Auth 失败：slow retry **30s**；页面 `hidden` 时推迟

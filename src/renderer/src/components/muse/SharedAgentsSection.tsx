@@ -1,10 +1,10 @@
 import { desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { asObj, str } from '@shared/parse'
 import { EmptyLine, Section } from '@/components/info/Section'
 import { RefreshButton } from '@/components/muse/RefreshButton'
 import { getBridge } from '@/lib/bridge'
-import { cleanSidebarError, isIncompatibleApiError } from '@/lib/sidebarCompat'
+import { cleanSidebarError, isIncompatibleApiError, isOnlineAccountStatus } from '@/lib/sidebarCompat'
 import { useBotStore } from '@/store/botStore'
 import { t } from '@/lib/i18n'
 
@@ -80,19 +80,33 @@ function parseList(raw: unknown): SharedAgentRow[] {
  * bootstrap not captured; UI stays honest and never fakes a remote connect.
  */
 export function SharedAgentsSection({ accountId }: { accountId: string }) {
+  return <AccountSharedAgentsSection key={accountId} accountId={accountId} />
+}
+
+function AccountSharedAgentsSection({ accountId }: { accountId: string }) {
   useDesktopLocale()
-  const status = useBotStore((s) => s.accounts[accountId]?.status)
+  const connected = useBotStore((s) => isOnlineAccountStatus(s.accounts[accountId]?.status))
   const [loading, setLoading] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
   const [error, setError] = useState<string>()
   const [agents, setAgents] = useState<SharedAgentRow[]>([])
+  const request = useRef(0)
+  const mounted = useRef(false)
+
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const refresh = useCallback(async () => {
+    if (!mounted.current) return
     const muse = getBridge()?.muse
     if (!muse?.rpc) {
       setUnavailable(true)
       return
     }
+    const version = ++request.current
+    const current = () => mounted.current && request.current === version
     setLoading(true)
     setError(undefined)
     try {
@@ -101,12 +115,15 @@ export function SharedAgentsSection({ accountId }: { accountId: string }) {
         capsRaw = await muse.rpc({ accountId, method: 'shared_agents.capabilities', params: {} })
       } catch (err) {
         if (isIncompatibleApiError(err)) {
-          setUnavailable(true)
-          setAgents([])
+          if (current()) {
+            setUnavailable(true)
+            setAgents([])
+          }
           return
         }
         throw err
       }
+      if (!current()) return
       const c = parseCaps(capsRaw)
       if (!c.supported || c.retiredHint) {
         setUnavailable(true)
@@ -116,21 +133,24 @@ export function SharedAgentsSection({ accountId }: { accountId: string }) {
       setUnavailable(false)
       try {
         const listRaw = await muse.rpc({ accountId, method: 'shared_agents.list', params: {} })
-        setAgents(parseList(listRaw))
+        if (current()) setAgents(parseList(listRaw))
       } catch {
-        setAgents([])
+        if (current()) setAgents([])
       }
     } catch (err) {
+      if (!current()) return
       setError(cleanSidebarError(err))
       setUnavailable(true)
     } finally {
-      setLoading(false)
+      if (current()) setLoading(false)
     }
   }, [accountId])
 
   useEffect(() => {
-    if (status === 'online' || status === 'busy' || status === 'attention') void refresh()
-  }, [refresh, status])
+    if (connected) void refresh()
+    else setLoading(false)
+    return () => { request.current++ }
+  }, [refresh, connected])
 
   return (
     <Section

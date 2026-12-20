@@ -1,6 +1,6 @@
 import { getEventBot } from './sessionEvents'
 import { adapterRegistry } from "@adapters/registry"
-import type { AdapterEvent, PlatformId } from "@adapters/types"
+import type { AdapterEvent, IncomingMessage, PlatformId } from "@adapters/types"
 import { useBotStore } from "@/store/botStore"
 import { HISTORY_POLL_INTERVAL_MS, historyRefreshCoordinator, type HistoryRefreshReason } from "@/store/historyRefresh"
 import { replyWatchdog as watchdog } from "@/store/replyWatchdog"
@@ -375,17 +375,21 @@ export function startAdapterBridge(): () => void {
               if (event.text) {
                 store.applyMessageDelta(event.messageId, targetBot.id, event.accountId, event.text)
               }
+            } else if (event.text) {
+              const incoming: IncomingMessage = {
+                id: event.messageId,
+                conversationId: targetBot.id,
+                accountId: event.accountId,
+                text: event.text,
+                createdAt: Date.now(),
+                spontaneous: true
+              }
+              const forwardToRooms = shouldForwardSpontaneousMessage(store, targetBot, incoming)
+              store.finishReply(targetBot.id)
+              store.receiveMessage(incoming)
+              if (forwardToRooms) appendSpontaneousBotMessage(targetBot.id, incoming.text, incoming.id)
             } else {
               store.finishReply(targetBot.id)
-              if (event.text) {
-                store.receiveMessage({
-                  id: event.messageId,
-                  conversationId: targetBot.id,
-                  accountId: event.accountId,
-                  text: event.text,
-                  createdAt: Date.now()
-                })
-              }
             }
           }
         }

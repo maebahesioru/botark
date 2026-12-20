@@ -5,6 +5,8 @@ import { adapterRegistry } from '@adapters/registry'
 import { orcaHistoryHash } from '@shared/orcaHistory'
 import type { PlatformAdapter, PlatformId, SendReceipt } from '@adapters/types'
 import type { Bot, BotAccount, ChatMediaPart, ChatMessage } from '@/types'
+import { collectNeedsYou } from '@/workspace/canvasModel'
+import { collectLiveRuns } from '@/workspace/liveRunsModel'
 import { disambiguateGrokBotName, grokNamesForOtherAccounts, materializeAccounts, newCueBotName, syncedCueBotName, uniqueGroupName } from './botNaming'
 import { usePrefsStore } from './prefsStore'
 import { cancelPlatformTurn, flushWorkspacePersistence, poolAccountIds, PROXY_POOL_PLATFORMS, proxyPoolArgsForAccounts, uniqueBotName, useBotStore } from './botStore'
@@ -105,6 +107,221 @@ describe('bot naming', () => {
     expect(proxyPoolArgsForAccounts(accounts, ['dot', 'new', 'dot', 'hermes'])).toEqual({
       accountIds: ['dot', 'new'], keepIds: ['muse', 'hermes']
     })
+  })
+})
+
+describe('bot name locking', () => {
+  const storageMap = new Map<string, string>()
+  const memoryStorage = {
+    get length() { return storageMap.size },
+    key: (i: number) => [...storageMap.keys()][i] ?? null,
+    getItem: (k: string) => storageMap.get(k) ?? null,
+    setItem: (k: string, v: string) => { storageMap.set(k, String(v)) },
+    removeItem: (k: string) => { storageMap.delete(k) },
+    clear: () => { storageMap.clear() }
+  }
+
+  const makePlatformBot = (
+    id: string,
+    platformId: PlatformId,
+    accountId: string,
+    name: string,
+    selectedAgentId?: string
+  ): Bot => ({
+    ...bot,
+    id,
+    platformId,
+    name,
+    accountIds: [accountId],
+    activeAccountId: accountId,
+    ...(selectedAgentId ? { selectedAgentId } : {})
+  })
+
+  function stubRosters(rosters: Record<string, Array<{ id: string; name: string }>>) {
+    vi.stubGlobal('window', {
+      electron: {
+        cue: {
+          authStatus: async () => ({ signedIn: true, handle: 'work' }),
+          rpc: async ({ accountId, op }: { accountId: string; op: string }) =>
+            op === 'listAgents' ? { ok: true, data: rosters[accountId] ?? [] } : { ok: false }
+        }
+      }
+    })
+    vi.spyOn(adapterRegistry, 'get').mockImplementation((platformId: PlatformId) => {
+      if (platformId !== 'grok' && platformId !== 'ds-bot') return undefined
+      return {
+        listCachedAgents: (accountId: string) => rosters[accountId] ?? [],
+        refreshAgents: async (accountId: string) => rosters[accountId] ?? [],
+        bindConversationAgent: vi.fn()
+      } as unknown as PlatformAdapter
+    })
+  }
+
+  beforeEach(() => {
+    storageMap.clear()
+    vi.stubGlobal('localStorage', memoryStorage)
+    useBotStore.setState({
+      bots: [], messages: {}, accounts: {}, groups: [{ id: 'g-work', name: 'Work' }],
+      dismissedGrokAgents: {}, dismissedDsBotAgents: {}, selectedBotId: null
+    })
+  })
+
+  afterEach(() => {
+    flushWorkspacePersistence()
+    storageMap.clear()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('locks user-renamed bots so Cue, Grok, and DS Bot roster syncs preserve names across restarts', async () => {
+    const cueAcc = { ...connected('cue', 'acc-cue'), handle: 'work' }
+    const grokAcc = { ...connected('grok', 'acc-grok'), handle: 'work' }
+    const dsAcc = { ...connected('ds-bot', 'acc-ds'), handle: 'work' }
+    useBotStore.setState({
+      accounts: { [cueAcc.id]: cueAcc, [grokAcc.id]: grokAcc, [dsAcc.id]: dsAcc },
+      bots: [
+        makePlatformBot('bot-cue', 'cue', cueAcc.id, 'Cue · work', 'cue_default_acc-cue'),
+        makePlatformBot('bot-grok', 'grok', grokAcc.id, 'Grok Bot', 'grok-1'),
+        makePlatformBot('bot-grok-placeholder', 'grok', grokAcc.id, 'Grok Bot'),
+        makePlatformBot('bot-ds', 'ds-bot', dsAcc.id, 'DS Bot'),
+        makePlatformBot('bot-ds-exact', 'ds-bot', dsAcc.id, 'DS Bot', 'ds-1')
+      ]
+    })
+
+    store().renameBot('bot-cue', 'My Cue')
+    store().renameBot('bot-grok', 'My Grok')
+    store().renameBot('bot-grok-placeholder', 'My Grok Placeholder')
+    store().renameBot('bot-ds', 'My DS Placeholder')
+    store().renameBot('bot-ds-exact', 'My DS')
+    expect(store().bots.every((b) => b.nameLocked === true)).toBe(true)
+
+    flushWorkspacePersistence()
+    useBotStore.setState({ bots: [], accounts: {} })
+    await useBotStore.persist.rehydrate()
+    expect(store().bots.map((b) => [b.id, b.name, b.nameLocked])).toEqual([
+      ['bot-cue', 'My Cue', true],
+      ['bot-grok', 'My Grok', true],
+      ['bot-grok-placeholder', 'My Grok Placeholder', true],
+      ['bot-ds', 'My DS Placeholder', true],
+      ['bot-ds-exact', 'My DS', true]
+    ])
+
+    stubRosters({
+      'acc-cue': [{ id: 'editor', name: 'Editor' }],
+      'acc-grok': [{ id: 'grok-1', name: 'Grok Editor' }, { id: 'grok-2', name: 'Grok Writer' }],
+      'acc-ds': [{ id: 'ds-1', name: 'DS Helper' }, { id: 'ds-2', name: 'DS Coder' }]
+    })
+    await store().syncCueAccountBots(cueAcc.id)
+    await store().syncGrokAccountBots(grokAcc.id)
+    await store().syncDsBotAccountBots(dsAcc.id)
+
+    const names = Object.fromEntries(store().bots.map((b) => [b.id, b.name]))
+    expect(names['bot-cue']).toBe('My Cue')
+    expect(names['bot-grok']).toBe('My Grok')
+    expect(names['bot-grok-placeholder']).toBe('My Grok Placeholder')
+    expect(names['bot-ds']).toBe('My DS Placeholder')
+    expect(names['bot-ds-exact']).toBe('My DS')
+  })
+
+  it('keeps programmatic renames unlocked so roster sync still upgrades generic names', async () => {
+    const cueAcc = { ...connected('cue', 'acc-cue'), handle: 'work' }
+    const grokAcc = { ...connected('grok', 'acc-grok'), handle: 'work' }
+    const dsAcc = { ...connected('ds-bot', 'acc-ds'), displayName: 'work' }
+    useBotStore.setState({
+      accounts: { [cueAcc.id]: cueAcc, [grokAcc.id]: grokAcc, [dsAcc.id]: dsAcc },
+      bots: [
+        makePlatformBot('bot-cue', 'cue', cueAcc.id, 'Cue', 'cue_default_acc-cue'),
+        makePlatformBot('bot-grok-exact', 'grok', grokAcc.id, 'Grok', 'grok-1'),
+        makePlatformBot('bot-grok-placeholder', 'grok', grokAcc.id, 'Grok'),
+        makePlatformBot('bot-ds-exact', 'ds-bot', dsAcc.id, 'DS Bot', 'ds-1'),
+        makePlatformBot('bot-ds-placeholder', 'ds-bot', dsAcc.id, 'DS Bot')
+      ]
+    })
+
+    store().renameBot('bot-cue', 'Cue · work', { lock: false })
+    store().renameBot('bot-grok-exact', 'Grok Bot', { lock: false })
+    store().renameBot('bot-grok-placeholder', 'Grok Bot 2', { lock: false })
+    store().renameBot('bot-ds-exact', 'DS Bot', { lock: false })
+    store().renameBot('bot-ds-placeholder', 'DS Bot 2', { lock: false })
+    expect(store().bots.every((b) => b.nameLocked === false)).toBe(true)
+
+    store().renameBot('bot-cue', 'Locked Once')
+    expect(store().bots.find((b) => b.id === 'bot-cue')?.nameLocked).toBe(true)
+    store().renameBot('bot-cue', 'Cue · work', { lock: false })
+    expect(store().bots.find((b) => b.id === 'bot-cue')?.nameLocked).toBe(false)
+    store().renameBot('bot-cue', '   ')
+    expect(store().bots.find((b) => b.id === 'bot-cue')?.name).toBe('Cue · work')
+
+    stubRosters({
+      'acc-cue': [{ id: 'editor', name: 'Editor' }],
+      'acc-grok': [{ id: 'grok-1', name: 'Editor' }, { id: 'grok-2', name: 'Writer' }],
+      'acc-ds': [{ id: 'ds-1', name: 'Helper' }, { id: 'ds-2', name: 'Coder' }]
+    })
+    await store().syncCueAccountBots(cueAcc.id)
+    await store().syncGrokAccountBots(grokAcc.id)
+    await store().syncDsBotAccountBots(dsAcc.id)
+
+    const names = Object.fromEntries(store().bots.map((b) => [b.id, b.name]))
+    expect(names['bot-cue']).toBe('Cue · Editor (work)')
+    expect(names['bot-grok-exact']).toBe('Editor')
+    expect(names['bot-grok-placeholder']).toBe('Writer')
+    expect(names['bot-ds-exact']).toBe('Helper')
+    expect(names['bot-ds-placeholder']).toBe('Coder')
+  })
+
+  it('still disambiguates unlocked bot names across accounts while respecting locked names', async () => {
+    const personalGrok = { ...connected('grok', 'acc-grok-1'), handle: 'personal' }
+    const workGrok = { ...connected('grok', 'acc-grok-2'), handle: 'work' }
+    const personalDs = { ...connected('ds-bot', 'acc-ds-1'), displayName: 'personal' }
+    const workDs = { ...connected('ds-bot', 'acc-ds-2'), displayName: 'work' }
+    const personalCue = { ...connected('cue', 'acc-cue-1'), handle: 'work' }
+    const workCue = { ...connected('cue', 'acc-cue-2'), handle: 'work' }
+    useBotStore.setState({
+      accounts: {
+        [personalGrok.id]: personalGrok, [workGrok.id]: workGrok,
+        [personalDs.id]: personalDs, [workDs.id]: workDs,
+        [personalCue.id]: personalCue, [workCue.id]: workCue
+      },
+      bots: [
+        makePlatformBot('grok-1', 'grok', personalGrok.id, 'Grok Bot'),
+        makePlatformBot('grok-2', 'grok', workGrok.id, 'Grok Bot', 'agent-editor'),
+        makePlatformBot('ds-1', 'ds-bot', personalDs.id, 'DS Bot'),
+        makePlatformBot('ds-2', 'ds-bot', workDs.id, 'DS Bot', 'agent-helper'),
+        makePlatformBot('cue-1', 'cue', personalCue.id, 'Cue', 'cue_default_acc-cue-1'),
+        makePlatformBot('cue-2', 'cue', workCue.id, 'Cue 2', 'cue_default_acc-cue-2')
+      ]
+    })
+
+    stubRosters({
+      'acc-grok-1': [{ id: 'agent-editor', name: 'Editor' }],
+      'acc-grok-2': [{ id: 'agent-editor', name: 'Editor' }],
+      'acc-ds-1': [{ id: 'agent-helper', name: 'Helper' }],
+      'acc-ds-2': [{ id: 'agent-helper', name: 'Helper' }],
+      'acc-cue-1': [{ id: 'agent-editor', name: 'Editor' }],
+      'acc-cue-2': [{ id: 'agent-editor', name: 'Editor' }]
+    })
+
+    await store().syncGrokAccountBots(personalGrok.id)
+    await store().syncDsBotAccountBots(personalDs.id)
+    await store().syncCueAccountBots(personalCue.id)
+    store().renameBot('grok-1', 'Editor')
+    store().renameBot('ds-1', 'Helper')
+
+    await store().syncGrokAccountBots(workGrok.id)
+    await store().syncDsBotAccountBots(workDs.id)
+    await store().syncCueAccountBots(workCue.id)
+
+    const names = Object.fromEntries(store().bots.map((b) => [b.id, b.name]))
+    expect(names['grok-1']).toBe('Editor')
+    expect(names['grok-2']).toBe('Editor (work)')
+    expect(names['ds-1']).toBe('Helper')
+    expect(names['ds-2']).toBe('Helper (work)')
+    expect(names['cue-1']).toBe('Cue · Editor (work)')
+    expect(names['cue-2']).toBe('Cue · Editor (work) 2')
+
+    store().renameBot('grok-2', 'Editor')
+    await store().syncGrokAccountBots(workGrok.id)
+    expect(store().bots.find((b) => b.id === 'grok-2')?.name).toBe('Editor')
   })
 })
 
@@ -1030,6 +1247,130 @@ describe('session navigation', () => {
       await retrying
       expect(store().messages[bot.id]?.[0]?.delivery).toBe('sent')
     }
+  })
+
+  it.each([false, true])('marks a turn superseded by a newer message as neutral without retry or failure cards (accepted: %s)', async (acceptedFirst) => {
+    const museBot = { ...bot, platformId: 'meta-muse' as const }
+    const account = connected('meta-muse')
+    useBotStore.setState({
+      bots: [museBot],
+      accounts: { [account.id]: account },
+      typing: { [museBot.id]: true }
+    })
+    const first = deferred<SendReceipt>()
+    const second = deferred<SendReceipt>()
+    const sends: Array<Parameters<PlatformAdapter['sendMessage']>[0]> = []
+    const sent = mockHermesSend((message) => {
+      sends.push(message)
+      return sends.length === 1 ? first.promise : second.promise
+    })
+    const workspace = () => ({
+      bots: store().bots,
+      accounts: store().accounts,
+      messages: store().messages,
+      typing: store().typing,
+      activity: store().activity,
+      rooms: [],
+      roomErrors: {},
+      speakers: {},
+      turnProgress: {},
+      liveReplies: {}
+    })
+
+    const firstSend = store().sendMessage(museBot.id, '即时账户那个选项')
+    const secondSend = store().sendMessage(museBot.id, '不保留助记词')
+    const [firstMsg, secondMsg] = store().messages[museBot.id]!
+    if (acceptedFirst) sends[0]!.onAccepted?.()
+    first.reject(new Error("Error invoking remote method 'bothub:muse:rpc': Error: Muse turn superseded"))
+    await firstSend
+
+    expect(store().messages[museBot.id]?.[0]).toMatchObject({ delivery: 'superseded', error: undefined })
+    expect(collectNeedsYou(workspace()).filter((item) => item.kind === 'failed' || item.kind === 'no-reply')).toEqual([])
+    expect(collectLiveRuns(workspace()).filter((run) => run.waitingOn === 'failed')).toEqual([])
+
+    await store().retryMessage(museBot.id, firstMsg!.id)
+    expect(sent).toHaveBeenCalledTimes(2)
+
+    sends[1]!.onAccepted?.()
+    store().receiveMessage({
+      id: 'reply-2', conversationId: museBot.id, accountId: account.id, text: 'Answered follow-up', createdAt: Date.now()
+    })
+    second.resolve({ messageId: secondMsg!.id, acceptedAt: Date.now() })
+    store().finishReply(museBot.id)
+    await secondSend
+
+    expect(store().messages[museBot.id]?.map((m) => [m.delivery, m.error])).toEqual([
+      ['superseded', undefined],
+      ['sent', undefined],
+      [undefined, undefined]
+    ])
+    expect(store().typing[museBot.id]).toBeUndefined()
+    expect(collectNeedsYou(workspace()).filter((item) => item.kind === 'failed' || item.kind === 'no-reply')).toEqual([])
+    expect(collectLiveRuns(workspace()).filter((run) => run.waitingOn === 'failed')).toEqual([])
+  })
+
+  it('marks a Muse option-chip turn superseded by a newer send as neutral and keeps genuine option failures red', async () => {
+    const museBot = { ...bot, platformId: 'meta-muse' as const }
+    const account = connected('meta-muse')
+    const host: ChatMessage = {
+      id: 'host-1', botId: museBot.id, accountId: account.id, role: 'bot', text: 'Choose an option', createdAt: 1,
+      widgets: [{ kind: 'option', widgetId: 'w1', baseVersion: 1, options: ['Option A', 'Option B'], buttonStyle: 'dotted_lines' }]
+    }
+    useBotStore.setState({
+      bots: [museBot],
+      accounts: { [account.id]: account },
+      messages: { [museBot.id]: [host] }
+    })
+    const optionTurn = deferred<void>()
+    const followUp = deferred<SendReceipt>()
+    const selectOptionWidget = vi.fn(() => optionTurn.promise)
+    const adapter = new HermesAdapter()
+    const send = vi.spyOn(adapter, 'sendMessage').mockImplementation(() => followUp.promise)
+    Object.assign(adapter, { selectOptionWidget })
+    vi.spyOn(adapterRegistry, 'get').mockReturnValue(adapter)
+
+    const picking = store().selectChatOption(museBot.id, host.id, 'w1', 'Option A', 0)
+    const optMsg = store().messages[museBot.id]!.at(-1)!
+    expect(optMsg).toMatchObject({ role: 'user', text: 'Option A', delivery: 'sending' })
+    expect(store().messages[museBot.id]![0]!.widgets?.[0]?.selectedText).toBe('Option A')
+
+    const sending = store().sendMessage(museBot.id, 'Follow-up instead')
+    optionTurn.reject(new Error("Error invoking remote method 'bothub:muse:select-option': Error: Muse turn superseded"))
+    await picking
+
+    expect(store().messages[museBot.id]?.find((m) => m.id === optMsg.id)).toMatchObject({
+      delivery: 'superseded',
+      error: undefined
+    })
+    expect(store().messages[museBot.id]![0]!.widgets?.[0]?.selectedText).toBeUndefined()
+    expect(store().accounts[account.id]?.status).not.toBe('error')
+    const workspace = {
+      bots: store().bots,
+      accounts: store().accounts,
+      messages: store().messages,
+      typing: store().typing,
+      activity: store().activity,
+      rooms: [],
+      roomErrors: {},
+      speakers: {},
+      turnProgress: {},
+      liveReplies: {}
+    }
+    expect(collectNeedsYou(workspace).filter((item) => item.kind === 'failed' || item.kind === 'no-reply')).toEqual([])
+    expect(collectLiveRuns(workspace).filter((run) => run.waitingOn === 'failed')).toEqual([])
+
+    followUp.resolve({ messageId: 'remote-follow-up', acceptedAt: Date.now() })
+    await sending
+    expect(send).toHaveBeenCalledOnce()
+
+    selectOptionWidget.mockRejectedValueOnce(new Error('HTTP 500 widget write failed'))
+    await store().selectChatOption(museBot.id, host.id, 'w1', 'Option B', 1)
+    expect(store().messages[museBot.id]?.at(-1)).toMatchObject({
+      role: 'user',
+      text: 'Option B',
+      delivery: 'failed',
+      error: 'HTTP 500 widget write failed'
+    })
   })
 
   it('finishes removing a Cue account after its connect settles and discards the refresh already in flight', async () => {

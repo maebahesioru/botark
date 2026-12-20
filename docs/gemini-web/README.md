@@ -20,8 +20,10 @@ Renderer UI / Collaboration Room
               └── IPC (`src/main/gemini-web/geminiWebIpc.ts`)
                     ├── geminiWebLogin.ts       — isolated BrowserWindow + Google OAuth UA guard
                     ├── geminiWebCredentials.ts — cURL / Cookie / JSON import with rollback
-                    └── geminiWebClient.ts      — ses.fetch on partitionForAccount(accountId)
-                          └── geminiWebProtocol.ts — pure bootstrap / batchexecute / StreamGenerate parsers
+                    ├── geminiWebClient.ts      — ses.fetch on partitionForAccount(accountId)
+                    │     ├── geminiWebProtocol.ts    — pure bootstrap / batchexecute / StreamGenerate parsers
+                    │     └── geminiWebAttachments.ts — browser-safe image validation & Scotty upload helpers
+                    └── (geminiWebAttachments.ts is also imported by GeminiWebAdapter and attachmentDraft.ts)
 ```
 
 Shared Google first-party helpers (`src/main/googleFirstPartyAuth.ts` and
@@ -73,6 +75,8 @@ Gemini Web's frontend (`BardChatUi`) uses Google's Wiz bootstrap + `batchexecute
    - `StreamGenerate` (`POST /_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate`):
      `f.req=JSON.stringify([null, JSON.stringify(inner)])&at=<SNlM0e>`, with `inner[0]` prompt,
      `inner[1]` language, `inner[2]` `[c_id, r_id, rc_id, ...]` cursor, and `inner[19]` optional Gem ID.
+     When outgoing image attachments are present, `inner[0][3]` carries one `[[<uploadedFileRef>], 1]`
+     tuple per uploaded image (text-only turns keep `inner[0][3] = null`).
      Streamed candidate snapshots are reassembled by `GeminiWebStreamAccumulator`.
    - `MaZiqc`: conversation list (falls back to `/app` bootstrap conversations if empty or rotated).
    - Conversation history: `/app/<id>` `AF_initDataCallback` primary, `hNvQHb`
@@ -81,7 +85,31 @@ Gemini Web's frontend (`BardChatUi`) uses Google's Wiz bootstrap + `batchexecute
      (`DeleteConversation`, `[c_id]`): rename / delete conversation.
    - Gems: optional Gem ID or `https://gemini.google.com/gem/<id>` URL bootstraps from the Gem page.
 
-4. **Acceptance, cancellation & recovery**
+4. **Outgoing image attachments (`content-push.googleapis.com/upload/` Scotty resumable upload)**
+   - Before `StreamGenerate`, the main process validates every attachment up front:
+     **PNG, JPEG, WebP, and GIF only**, at most **10 images per message**, at most **20 MiB per image**,
+     non-empty base64 bytes, and magic-byte sniffing (`sniffMediaMimeFromBytes`) so a PDF/SVG/video
+     renamed to `.png` is rejected before any bytes leave the machine.
+   - Uploads run sequentially inside the account's isolated Electron partition (`ses.fetch` after
+     `applyProxyToPartition(accountId)`), authenticated with partition Google cookies and a fresh
+     `Authorization: SAPISIDHASH ...` header signed for `https://gemini.google.com` (adjusted by the
+     observed Google `Date` clock offset). Cookie and Authorization values are never logged.
+   - Step 1 (`POST https://content-push.googleapis.com/upload/?[authuser=N]`): sends
+     `push-id: feeds/upload`, `x-tenant-id: bard-storage`, `x-goog-upload-protocol: resumable`,
+     `x-goog-upload-command: start`, `x-goog-upload-header-content-length`, and
+     `x-goog-upload-header-content-type` with an empty body.
+   - Step 2 (`POST <x-goog-upload-url>`): validates that the returned session URL is HTTPS on
+     `content-push.googleapis.com` (exact host or subdomain, no embedded credentials, redirects
+     disabled via `redirect: 'error'`), then sends `x-goog-upload-command: upload, finalize` and
+     `x-goog-upload-offset: 0` with the raw image bytes.
+   - The finalize body (`x-goog-upload-status: final`) returns the file token (bare `/contrib/...`
+     token, `lh3.googleusercontent.com` URL, or XSSI/JSON-wrapped token), which is validated and
+     inserted into `StreamGenerate` `inner[0][3]` as `[[<fileRef>], 1]`.
+   - Uploading emits a neutral `uploading` busy activity but **does not** fire `onAccepted`;
+     acceptance still happens only when `StreamGenerate` acknowledges the turn, so failed or
+     cancelled uploads remain safe to retry. `cancelRun` aborts any in-flight upload `fetch`.
+
+5. **Acceptance, cancellation & recovery**
    - The adapter fires `onAccepted` once `StreamGenerate` acknowledges the turn; any error or
      cancellation after acceptance is surfaced as `no-reply` (`AbortError` on cancel) so
      collaboration rooms never blindly re-send. Pre-acceptance errors (401/403/502) and
@@ -92,7 +120,7 @@ Gemini Web's frontend (`BardChatUi`) uses Google's Wiz bootstrap + `batchexecute
      `/app/<c_id>` history to recover the assistant reply; if a stream yields no payload at all
      (e.g. housekeeping-only frames), the turn fails fast with a terminal 502 error instead of hanging.
 
-5. **Media proxy (`fetchMedia`)**
+6. **Media proxy (`fetchMedia`)**
    - Renderer CSP (`img-src 'self' data: blob:`) blocks direct `https:` image loads, so
      `MediaPreview` routes Google media URLs through `geminiWeb.rpc({ action: 'fetchMedia' })`.
    - `fetchGeminiWebMedia` downloads through the account partition's `ses.fetch` strictly limited
@@ -111,16 +139,22 @@ Gemini Web's frontend (`BardChatUi`) uses Google's Wiz bootstrap + `batchexecute
 | Cookie / cURL / Windows cmd / JSON import & rollback on failed verification | Unit-tested |
 | Session probe across multi-account `authuser` indices & expired-session detection | Unit-tested with mocked `ses.fetch` |
 | Adapter registration, streaming events, abort, `no-reply`, error mapping, mobile gating & API Key coexistence | Unit-tested |
+| Outgoing image upload request builders, Scotty response parsing, magic-byte/MIME/count/size validation, host allowlist | Unit-tested with realistic fixtures (no live Google account) |
+| `StreamGenerate` attachment encoding (`inner[0][3]`), upload-before-stream ordering, pre-acceptance upload abort & error mapping, adapter/IPC/composer gating | Unit-tested with mocked `ses.fetch` / bridge |
 | **Live Google sign-in at `gemini.google.com` (embedded window + passkey/compat fallback)** | **Needs live Google account verification** |
+| **Live resumable image upload (`content-push.googleapis.com/upload/` tenant/headers/token shape) & `StreamGenerate` multimodal turn** | **Needs live Google AI Pro/Ultra account verification (see manual checklist)** |
+| **Outgoing PDF / text / audio / video uploads** | **Not supported in MVP; document ingestion RPC pipeline needs live-account verification** |
 | **Current production RPC IDs (`hNvQHb`, `MaZiqc`, `khRoWe`, `z6a0Od`, `ST9vvd`) and candidate field indices** | **Needs live verification against a signed-in session** |
 | **Live Gem (`/gem/<id>`) streaming & linked-service tool output shapes** | **Needs live Google AI Pro/Ultra verification** |
 
 ## MVP limitations
 
-- **Outgoing attachments** are not uploaded through `batchexecute` yet; the adapter rejects sends
-  that carry attachments with an explicit `unsupported` error instead of silently dropping them.
-  You can upload files/images in the built-in Gemini Web session (`WebSessionPane`); image and file
-  metadata from cloud conversations is parsed and synced into BotArk.
+- **Outgoing attachments (images only)**: direct sends from BotArk support **PNG, JPEG, WebP, and GIF**
+  images (up to **10 images** per message, **20 MiB** each), including image-only messages without text.
+  PDFs, plain-text/code files, audio, video, SVG, and AVIF are rejected up front with a localized
+  `unsupported` error because Gemini Web's non-image document ingestion pipeline could not be verified
+  without a live Google account. You can still upload those files in the built-in Gemini Web session
+  (`WebSessionPane`); image and file metadata from cloud conversations is parsed and synced into BotArk.
 - **Stop generation** aborts the local `StreamGenerate` HTTP stream; Gemini Web does not expose a
   documented standalone cancel RPC in `batchexecute`.
 - **Mobile sync**: `gemini-web` is desktop-only alongside `gemini`, because iOS/Android companions
@@ -151,3 +185,17 @@ Gemini Web's frontend (`BardChatUi`) uses Google's Wiz bootstrap + `batchexecute
    re-login prompt, not a silent failure); verify 429 surfaces a retryable rate-limit message.
 10. **Collaboration room**: add a Gemini Web bot to a room, run a round, and stop a slow turn;
     confirm the room does not double-send accepted prompts.
+11. **Outgoing image upload**: attach a PNG, JPEG, WebP, and GIF via `+`, drag-and-drop, and paste;
+    ask Gemini to describe each image, and confirm the reply actually references the image content.
+    Open `gemini.google.com` in a browser and confirm the uploaded image appears in the same cloud chat.
+12. **Image-only & multi-image turns**: send an image with no prompt text, then send 2–10 images in one
+    message and confirm all are analyzed. Attach 11 images and confirm the 11th is flagged until you
+    remove one (at which point it becomes sendable).
+13. **Attachment guardrails**: attach a PDF / `.txt` / SVG (expect a localized images-only chip error and
+    Send disabled), and an image over 20 MiB (expect the 20 MB limit error). Confirm removing the blocked
+    chip re-enables Send without losing typed text.
+14. **Stop during upload & expired session**: attach a large image on a slow connection and click Stop
+    while it uploads; confirm the turn is not marked accepted (`onAccepted` does not fire) and the next
+    message works. Expire/revoke the Google session and send an image; confirm a clear re-login error
+    rather than a silent drop. (Collaboration rooms currently send text-only prompts for all platforms;
+    the same pre-acceptance semantics keep room turns safe if room attachments are enabled later.)

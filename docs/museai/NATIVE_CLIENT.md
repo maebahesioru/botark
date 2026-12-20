@@ -162,7 +162,7 @@ Also implement:
 
 Mirror official client (`3elf2yytnj4zr.js`):
 
-- Heartbeat: every **30s** call gateway `connection.ping` (or equivalent health RPC); timeout **10s** → close 4002.
+- Heartbeat: every **20s** call gateway `connection.ping` (or equivalent health RPC); tolerate ≥**60s** without a pong or inbound frame before close 4002 (relaxed from the web client's 10s per-ping timeout; #223).
 - Backoff delay: for attempt `e`, trust flag `t`:  
   `e < 40*t ? 1000 : round(min((t?1000:200)*1.5^max(0,e-40t), 8000) * (1+0.2*random))`  
   Auth failures: slow retry **30s**, pause while `document.hidden` equivalent (app suspended).

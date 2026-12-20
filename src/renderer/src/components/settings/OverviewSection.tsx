@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { LogOut, MoreHorizontal, Pencil, Pin, PinOff, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import type { PlatformId } from '@adapters/types'
 import { ArkRelayOrbSvg } from '@/components/ui/ArkGlyphs'
@@ -50,7 +50,6 @@ export function OverviewSection({
   const setSettingsOpen = useBotStore((s) => s.setSettingsOpen)
   const selectBot = useBotStore((s) => s.selectBot)
   const renameBot = useBotStore((s) => s.renameBot)
-  const renameAccount = useBotStore((s) => s.renameAccount)
   const moveBotToGroup = useBotStore((s) => s.moveBotToGroup)
   const togglePinBot = useBotStore((s) => s.togglePinBot)
   const connectAccount = useBotStore((s) => s.connectAccount)
@@ -64,6 +63,8 @@ export function OverviewSection({
   const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'offline'>('all')
   const [editingBotId, setEditingBotId] = useState<string | null>(null)
   const [editingBotName, setEditingBotName] = useState('')
+  const cancelRename = useRef(false)
+  const composingRename = useRef(false)
 
   const filteredBots = useMemo(() => {
     if (!active) return []
@@ -274,9 +275,9 @@ export function OverviewSection({
                             className="inline-flex items-center gap-1"
                             onSubmit={(e) => {
                               e.preventDefault()
-                              if (editingBotName.trim()) {
+                              if (composingRename.current) return
+                              if (!cancelRename.current && editingBotName.trim()) {
                                 renameBot(bot.id, editingBotName.trim())
-                                if (acc) renameAccount(acc.id, editingBotName.trim())
                               }
                               setEditingBotId(null)
                             }}
@@ -285,8 +286,18 @@ export function OverviewSection({
                               autoFocus
                               value={editingBotName}
                               onChange={(e) => setEditingBotName(e.target.value)}
+                              onCompositionStart={() => { composingRename.current = true }}
+                              onCompositionEnd={() => { composingRename.current = false }}
+                              onKeyDown={(e) => {
+                                if (composingRename.current || e.nativeEvent.isComposing || e.keyCode === 229) return
+                                if (e.key === 'Escape') {
+                                  e.preventDefault()
+                                  cancelRename.current = true
+                                  setEditingBotId(null)
+                                }
+                              }}
                               onBlur={() => {
-                                if (editingBotName.trim()) {
+                                if (!cancelRename.current && editingBotName.trim()) {
                                   renameBot(bot.id, editingBotName.trim())
                                 }
                                 setEditingBotId(null)
@@ -300,6 +311,8 @@ export function OverviewSection({
                         <button
                           type="button"
                           onClick={() => {
+                            cancelRename.current = false
+                            composingRename.current = false
                             setEditingBotId(bot.id)
                             setEditingBotName(bot.name)
                           }}

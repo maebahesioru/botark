@@ -178,6 +178,10 @@ const TERMINAL_APPROVAL_STATUSES = new Set([
   'decided'
 ])
 
+export function isTerminalApprovalStatus(status: string): boolean {
+  return TERMINAL_APPROVAL_STATUSES.has(status.trim().toLowerCase())
+}
+
 interface ScannedFence {
   language?: string
   code: string

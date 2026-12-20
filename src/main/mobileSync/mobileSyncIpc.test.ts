@@ -160,6 +160,86 @@ it('relays mobile room creation to the renderer window and returns structured re
   expect(await created.json()).toEqual({ ok: true, roomId: 'room_ipc_1' })
 })
 
+it('validates renderer decideDecisionCommandResult shape, codes, and matching IDs before resolving HTTP requests', async () => {
+  const state = await fixture.handle.get(MOBILE_SYNC_CHANNELS.start)!() as MobileSyncStateView
+  const base = `http://127.0.0.1:${state.port}/api/mobile/v1`
+  // Node fetch may hold a stale keep-alive socket to the default port rebound from the prior test.
+  const postJson = (url: string, body: unknown, token?: string) => {
+    const send = () => fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body)
+    })
+    return send().catch(() => send())
+  }
+  const paired = await postJson(`${base}/pair?caps=decisions-v1`, {
+    pairToken: parsePairingUri(state.pairUri!)?.token
+  }).then((res) => res.json() as Promise<{ deviceId: string; deviceToken: string }>)
+
+  const renderer = new Renderer()
+  fixture.windows = [{ isDestroyed: () => false, webContents: renderer }]
+  renderer.on(MOBILE_SYNC_CHANNELS.pushSnapshot, (snap: MobileWorkspaceSnapshot) => {
+    void snap
+  })
+  const reply = (mode: 'malformed' | 'mismatched' | 'bad_code' | 'wrong_sender' | 'ok' | 'conflict') => {
+    renderer.removeAllListeners(MOBILE_SYNC_CHANNELS.decideDecisionCommand)
+    renderer.on(MOBILE_SYNC_CHANNELS.decideDecisionCommand, (requestId: string, cmd: { decisionId: string; optionId: string }) => {
+      const send = (sender: Renderer, payload: unknown) =>
+        fixture.on.get(MOBILE_SYNC_CHANNELS.decideDecisionCommandResult)!({ sender }, requestId, payload)
+      if (mode === 'malformed') send(renderer, { ok: 'yes' })
+      else if (mode === 'mismatched') send(renderer, { ok: true, decisionId: 'other', optionId: cmd.optionId, status: 'resolved' })
+      else if (mode === 'bad_code') send(renderer, { ok: false, status: 418, code: 'teapot', message: 'nope' })
+      else if (mode === 'wrong_sender') {
+        send(new Renderer(), { ok: true, decisionId: cmd.decisionId, optionId: cmd.optionId, status: 'resolved' })
+        send(renderer, { ok: true, decisionId: cmd.decisionId, optionId: cmd.optionId, status: 'resolved' })
+      } else if (mode === 'ok') {
+        send(renderer, { ok: true, decisionId: cmd.decisionId, optionId: cmd.optionId, status: 'resolved' })
+      } else {
+        send(renderer, { ok: false, status: 409, code: 'already_resolved', message: 'Already resolved' })
+      }
+    })
+  }
+
+  let requestSeq = 0
+  const postDecision = () => {
+    requestSeq += 1
+    const approvalId = `req_${requestSeq}`
+    // Seed the server snapshot through the renderer IPC push so the decision is pending.
+    fixture.on.get(MOBILE_SYNC_CHANNELS.pushSnapshot)!({ sender: renderer }, {
+      ...snapshot,
+      accounts: { acc_h1: { id: 'acc_h1', platformId: 'hermes', displayName: 'H', handle: 'h', status: 'attention' } },
+      approvals: { acc_h1: [{ id: approvalId, status: 'pending', title: 'Run?' }] },
+      decisions: [{
+        id: `hermes:acc_h1:${approvalId}`, source: 'hermes', accountId: 'acc_h1', platformId: 'hermes',
+        approvalId, title: 'Run?', createdAt: 1, status: 'pending',
+        options: [{ id: 'allow_once', label: 'Allow once' }]
+      }]
+    })
+    return postJson(
+      `${base}/decisions/${encodeURIComponent(`hermes:acc_h1:${approvalId}`)}/decide`,
+      { optionId: 'allow_once', clientRequestId: `ipc_decide_${requestSeq}` },
+      paired.deviceToken
+    )
+  }
+
+  for (const mode of ['malformed', 'mismatched', 'bad_code'] as const) {
+    reply(mode)
+    const res = await postDecision()
+    expect(res.status, mode).toBe(503)
+    expect(await res.json()).toMatchObject({ ok: false, code: 'unavailable' })
+  }
+
+  reply('wrong_sender')
+  const okRes = await postDecision()
+  expect(okRes.status).toBe(200)
+  expect(await okRes.json()).toMatchObject({ ok: true, status: 'resolved' })
+
+  reply('conflict')
+  const conflictRes = await postDecision()
+  expect(conflictRes.status).toBe(409)
+  expect(await conflictRes.json()).toMatchObject({ ok: false, code: 'already_resolved' })
+})
+
 it('applies a renderer snapshot that arrives after the refresh timeout instead of dropping it', async () => {
   const sender = new Renderer()
   let onRefresh = (id: string) => sender.pushSnapshot(id, 'initial-bot')

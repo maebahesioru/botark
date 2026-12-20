@@ -1,12 +1,12 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { asObj } from '@shared/parse'
 import { EmptyLine, Section } from '@/components/info/Section'
 import { Button } from '@/components/ui/Button'
 import { TextInput } from '@/components/ui/Field'
 import { RefreshButton } from '@/components/muse/RefreshButton'
 import { getBridge } from '@/lib/bridge'
-import { cleanSidebarError, isIncompatibleApiError } from '@/lib/sidebarCompat'
+import { cleanSidebarError, isIncompatibleApiError, isOnlineAccountStatus } from '@/lib/sidebarCompat'
 import { useBotStore } from '@/store/botStore'
 import { t } from '@/lib/i18n'
 
@@ -38,29 +38,45 @@ function parseGoals(raw: unknown): GoalItem[] {
 }
 
 export function GoalsSection({ accountId }: { accountId: string }) {
+  return <AccountGoalsSection key={accountId} accountId={accountId} />
+}
+
+function AccountGoalsSection({ accountId }: { accountId: string }) {
   useDesktopLocale()
-  const status = useBotStore((s) => s.accounts[accountId]?.status)
+  const connected = useBotStore((s) => isOnlineAccountStatus(s.accounts[accountId]?.status))
   const [items, setItems] = useState<GoalItem[]>([])
   const [prompt, setPrompt] = useState('')
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [unavailable, setUnavailable] = useState(false)
+  const request = useRef(0)
+  const mounted = useRef(false)
+  const composing = useRef(false)
+
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const refresh = useCallback(async () => {
+    if (!mounted.current) return
     const muse = getBridge()?.muse
     if (!muse?.rpc) {
       setUnavailable(true)
       return
     }
+    const version = ++request.current
+    const current = () => mounted.current && request.current === version
     setLoading(true)
     setError(undefined)
     setUnavailable(false)
     try {
       const raw = await muse.rpc({ accountId, method: 'goals.list', params: {} })
-      const next = parseGoals(raw)
-      setItems(next)
+      if (!current()) return
+      setItems(parseGoals(raw))
     } catch (err) {
+      if (!current()) return
       if (isIncompatibleApiError(err)) {
         setUnavailable(true)
       } else {
@@ -68,15 +84,18 @@ export function GoalsSection({ accountId }: { accountId: string }) {
       }
       setItems([])
     } finally {
-      setLoading(false)
+      if (current()) setLoading(false)
     }
   }, [accountId])
 
   useEffect(() => {
-    if (status === 'online' || status === 'busy' || status === 'attention') void refresh()
-  }, [refresh, status])
+    if (connected) void refresh()
+    else setLoading(false)
+    return () => { request.current++ }
+  }, [refresh, connected])
 
   const submitGoalPrompt = async () => {
+    if (busy) return
     const text = prompt.trim()
     if (!text) return
     const muse = getBridge()?.muse
@@ -85,27 +104,29 @@ export function GoalsSection({ accountId }: { accountId: string }) {
     setError(undefined)
     try {
       await muse.rpc({ accountId, method: 'goal_prompt', params: { prompt: text, text } })
+      if (!mounted.current) return
       setPrompt('')
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
 
   const removeGoal = async (id: string) => {
+    if (busy) return
     const muse = getBridge()?.muse
     if (!muse?.rpc) return
     setBusy(true)
     setError(undefined)
     try {
       await muse.rpc({ accountId, method: 'goals.delete', params: { id } })
-      await refresh()
+      if (mounted.current) await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
 
@@ -120,7 +141,10 @@ export function GoalsSection({ accountId }: { accountId: string }) {
           <TextInput
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
+            onCompositionStart={() => { composing.current = true }}
+            onCompositionEnd={() => { composing.current = false }}
             onKeyDown={(e) => {
+              if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return
               if (e.key === 'Enter') void submitGoalPrompt()
             }}
             placeholder={desktopCopy("添加长期目标…", "Add a long-term goal…")}

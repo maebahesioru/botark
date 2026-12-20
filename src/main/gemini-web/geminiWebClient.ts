@@ -40,7 +40,10 @@ import {
   buildBatchexecuteBody,
   buildDeleteConversationPayload,
   buildGeminiWebBatchexecuteUrl,
+  buildGeminiWebSapisidHeader,
   buildGeminiWebStreamGenerateUrl,
+  buildGeminiWebUploadHeaders,
+  buildGeminiWebUploadStartUrl,
   buildGetConversationPayload,
   buildListConversationsPayload,
   buildRenameConversationPayload,
@@ -50,18 +53,25 @@ import {
   GEMINI_WEB_APP_URL,
   GEMINI_WEB_BATCH_EXTENSION_HEADERS,
   GEMINI_WEB_COOKIE_ORIGINS,
+  GEMINI_WEB_MAX_IMAGE_BYTES,
   GEMINI_WEB_ORIGIN,
   GEMINI_WEB_RPC_IDS,
   GeminiWebBatchexecuteParser,
   GeminiWebStreamAccumulator,
   geminiWebAppUrl,
   isAllowedGeminiWebMediaUrl,
+  isAllowedGeminiWebUploadUrl,
   mergeGeminiWebCookies,
   parseGeminiWebConversation,
   parseGeminiWebConversations,
+  parseGeminiWebUploadResponse,
+  validateGeminiWebAttachments,
+  type GeminiWebAttachmentRef,
   type GeminiWebBootstrap,
   type GeminiWebConversationSummary,
   type GeminiWebConversationTranscript,
+  type GeminiWebOutgoingAttachment,
+  type GeminiWebSupportedImageMime,
   type GeminiWebTurnCursor,
   type GeminiWebTurnEvent,
   type GeminiWebUserProfile
@@ -79,6 +89,7 @@ interface ActiveRun {
 }
 
 const RPC_TIMEOUT_MS = 25_000
+const UPLOAD_TIMEOUT_MS = 60_000
 const STREAM_IDLE_TIMEOUT_MS = 45_000
 const TURN_TIMEOUT_MS = 300_000
 const BOOTSTRAP_TTL_MS = 5 * 60_000
@@ -889,11 +900,171 @@ export async function fetchGeminiWebMedia(
   return { dataBase64: bytes.toString('base64'), mimeType, filename }
 }
 
+function throwIfGeminiWebUploadAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw new GeminiWebRpcError(499, 'Gemini Web turn cancelled', 'ABORTED')
+}
+
+function geminiWebUploadAuthorization(cookies: ReadonlyArray<{ name: string; value: string }>): string {
+  const nowSec = Math.floor((Date.now() + serverClockOffsetMs) / 1000)
+  const header = buildGeminiWebSapisidHeader(cookies, nowSec)
+  if (!header) throw new GeminiWebRpcError(401, '需要重新登录 Gemini 网页版', 'CREDENTIALS_MISSING')
+  return header
+}
+
+function mapGeminiWebUploadHttpError(status: number): GeminiWebRpcError {
+  const limitMb = GEMINI_WEB_MAX_IMAGE_BYTES / (1024 * 1024)
+  if (status === 401 || status === 403) {
+    return new GeminiWebRpcError(status, `Gemini 网页版拒绝了图片上传（HTTP ${status}），请重新登录`, 'UPLOAD_UNAUTHORIZED')
+  }
+  if (status === 413) {
+    return new GeminiWebRpcError(413, `图片超过 Gemini 网页版 ${limitMb} MB 上传上限`, 'TOO_LARGE')
+  }
+  if (status === 415) {
+    return new GeminiWebRpcError(415, 'Gemini 网页版目前仅支持发送图片附件（PNG、JPEG、WebP、GIF）', 'UNSUPPORTED_TYPE')
+  }
+  if (status === 429) {
+    return new GeminiWebRpcError(429, 'Gemini 网页版图片上传过于频繁（HTTP 429），请稍后再试', 'RATE_LIMITED')
+  }
+  return new GeminiWebRpcError(status || 502, `Gemini 网页版图片上传失败（HTTP ${status}）`, 'UPLOAD_FAILED')
+}
+
+async function uploadOneGeminiWebImage(
+  accountId: string,
+  prepared: PreparedGeminiWebSession,
+  item: { name: string; mimeType: GeminiWebSupportedImageMime },
+  bytes: Uint8Array,
+  signal: AbortSignal
+): Promise<string> {
+  const postUpload = async (url: string, command: 'start' | 'upload, finalize', body?: Uint8Array): Promise<Response> => {
+    throwIfGeminiWebUploadAborted(signal)
+    const cookies = await getPartitionCookies(accountId)
+    const authorization = geminiWebUploadAuthorization(cookies)
+    const deadline = AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
+    try {
+      return await prepared.ses.fetch(url, {
+        method: 'POST',
+        credentials: 'include',
+        redirect: 'error',
+        headers: buildGeminiWebUploadHeaders({
+          userAgent: prepared.userAgent,
+          authorization,
+          command,
+          mimeType: item.mimeType,
+          contentLength: bytes.byteLength
+        }),
+        ...(body ? { body } : {}),
+        signal: AbortSignal.any([signal, deadline])
+      })
+    } catch (error) {
+      throwIfGeminiWebUploadAborted(signal)
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        throw new GeminiWebRpcError(504, 'Gemini 网页版图片上传超时，请检查网络或账号代理后重试', 'NETWORK')
+      }
+      const msg = error instanceof Error ? error.message : String(error)
+      throw new GeminiWebRpcError(504, `Gemini 网页版图片上传失败：${msg}`, 'NETWORK')
+    }
+  }
+
+  const startRes = await postUpload(buildGeminiWebUploadStartUrl(prepared.authUser), 'start')
+  observeServerClock(startRes.headers)
+  if (!startRes.ok) {
+    void startRes.body?.cancel().catch(() => undefined)
+    if (startRes.status === 401 || startRes.status === 403) invalidateGeminiWebBootstrap(accountId)
+    throw mapGeminiWebUploadHttpError(startRes.status)
+  }
+  const uploadStatus = startRes.headers.get('x-goog-upload-status')
+  const uploadUrl = startRes.headers.get('x-goog-upload-url')
+  void startRes.body?.cancel().catch(() => undefined)
+  throwIfGeminiWebUploadAborted(signal)
+  if ((uploadStatus && uploadStatus.trim().toLowerCase() !== 'active') || !uploadUrl) {
+    throw new GeminiWebRpcError(502, 'Gemini 网页版图片上传未返回有效的文件引用', 'UPLOAD_PROTOCOL')
+  }
+  if (!isAllowedGeminiWebUploadUrl(uploadUrl)) {
+    throw new GeminiWebRpcError(502, 'Gemini 网页版图片上传返回了不在允许列表中的上传地址', 'UPLOAD_HOST_BLOCKED')
+  }
+
+  const finalRes = await postUpload(uploadUrl, 'upload, finalize', bytes)
+  observeServerClock(finalRes.headers)
+  if (!finalRes.ok) {
+    void finalRes.body?.cancel().catch(() => undefined)
+    if (finalRes.status === 401 || finalRes.status === 403) invalidateGeminiWebBootstrap(accountId)
+    throw mapGeminiWebUploadHttpError(finalRes.status)
+  }
+  let rawBody: string
+  try {
+    rawBody = await withDeadline(finalRes.text(), AbortSignal.any([signal, AbortSignal.timeout(RPC_TIMEOUT_MS)]))
+  } catch (error) {
+    throwIfGeminiWebUploadAborted(signal)
+    if (error instanceof Error && error.name === 'TimeoutError') {
+      throw new GeminiWebRpcError(504, 'Gemini 网页版图片上传超时，请检查网络或账号代理后重试', 'NETWORK')
+    }
+    const msg = error instanceof Error ? error.message : String(error)
+    throw new GeminiWebRpcError(504, `Gemini 网页版图片上传失败：${msg}`, 'NETWORK')
+  }
+  throwIfGeminiWebUploadAborted(signal)
+  const fileId = parseGeminiWebUploadResponse(rawBody, finalRes.headers.get('x-goog-upload-status'))
+  if (!fileId) {
+    throw new GeminiWebRpcError(502, 'Gemini 网页版图片上传未返回有效的文件引用', 'UPLOAD_PROTOCOL')
+  }
+  return fileId
+}
+
+/**
+ * Uploads image attachments via Google's resumable `content-push.googleapis.com/upload/`
+ * (`push-id: feeds/upload`, `x-tenant-id: bard-storage`) inside the account's partition
+ * (`ses.fetch` + `SAPISIDHASH` signed for `https://gemini.google.com`).
+ * Validates every attachment (including magic bytes) before sending any bytes.
+ */
+export async function uploadGeminiWebAttachments(
+  accountId: string,
+  attachments: ReadonlyArray<GeminiWebOutgoingAttachment>,
+  opts?: { authUser?: string; signal?: AbortSignal }
+): Promise<GeminiWebAttachmentRef[]> {
+  const preflight = validateGeminiWebAttachments(attachments)
+  if (!preflight.ok) {
+    throw new GeminiWebRpcError(preflight.failure.status, preflight.failure.message, preflight.failure.code)
+  }
+  if (preflight.items.length === 0) return []
+  const signal = opts?.signal ?? new AbortController().signal
+  throwIfGeminiWebUploadAborted(signal)
+  const prepared = await prepareGeminiWebSession(accountId, opts?.authUser)
+  if (!prepared) throw new GeminiWebRpcError(401, '需要重新登录 Gemini 网页版', 'CREDENTIALS_MISSING')
+  return uploadGeminiWebAttachmentsWithSession(accountId, prepared, preflight.items, signal)
+}
+
+async function uploadGeminiWebAttachmentsWithSession(
+  accountId: string,
+  prepared: PreparedGeminiWebSession,
+  items: ReadonlyArray<{ name: string; mimeType: GeminiWebSupportedImageMime; size: number; dataBase64: string }>,
+  signal: AbortSignal,
+  onUploadStart?: () => void
+): Promise<GeminiWebAttachmentRef[]> {
+  const decoded: Array<{ item: { name: string; mimeType: GeminiWebSupportedImageMime }; bytes: Uint8Array }> = []
+  for (const item of items) {
+    throwIfGeminiWebUploadAborted(signal)
+    const bytes = new Uint8Array(Buffer.from(item.dataBase64, 'base64'))
+    const verified = validateGeminiWebAttachments([item], [bytes])
+    if (!verified.ok) {
+      throw new GeminiWebRpcError(verified.failure.status, verified.failure.message, verified.failure.code)
+    }
+    decoded.push({ item: verified.items[0]!, bytes })
+  }
+  if (decoded.length === 0) return []
+  onUploadStart?.()
+  const refs: GeminiWebAttachmentRef[] = []
+  for (const { item, bytes } of decoded) {
+    const fileId = await uploadOneGeminiWebImage(accountId, prepared, item, bytes, signal)
+    refs.push({ fileId, name: item.name, mimeType: item.mimeType })
+  }
+  return refs
+}
+
 export interface SendGeminiWebMessageParams {
   accountId: string
   conversationId: string
   sessionId?: string
   text: string
+  attachments?: ReadonlyArray<GeminiWebOutgoingAttachment>
   clientMessageId?: string
   gemId?: string
   onEvent: (event: GeminiWebTurnEvent) => void
@@ -908,7 +1079,12 @@ export async function sendAndStreamGeminiWebMessage(
   params: SendGeminiWebMessageParams
 ): Promise<{ sessionId: string; messageId: string }> {
   const { accountId, conversationId, text } = params
-  if (!text.trim()) throw new GeminiWebRpcError(400, 'Gemini 网页版消息内容不能为空')
+  const attachments = params.attachments ?? []
+  if (!text.trim() && attachments.length === 0) throw new GeminiWebRpcError(400, 'Gemini 网页版消息内容不能为空')
+  const preflight = validateGeminiWebAttachments(attachments)
+  if (!preflight.ok) {
+    throw new GeminiWebRpcError(preflight.failure.status, preflight.failure.message, preflight.failure.code)
+  }
   const messageId = params.clientMessageId || randomUUID()
   cancelGeminiWebRun(accountId)
 
@@ -948,6 +1124,19 @@ export async function sendAndStreamGeminiWebMessage(
     const prepared = await prepareGeminiWebSession(accountId, authUser)
     if (!prepared) throw new GeminiWebRpcError(401, 'Not signed in to Gemini Web', 'CREDENTIALS_MISSING')
 
+    const uploadedAttachments = preflight.items.length > 0
+      ? await uploadGeminiWebAttachmentsWithSession(accountId, prepared, preflight.items, controller.signal, () => {
+        onEvent({
+          type: 'activity',
+          accountId,
+          messageId,
+          activityCode: 'uploading',
+          activityText: null,
+          busy: true
+        })
+      })
+      : []
+
     const clientTurnId = randomUUID().toUpperCase()
     const url = buildGeminiWebStreamGenerateUrl({
       bootstrap,
@@ -956,6 +1145,7 @@ export async function sendAndStreamGeminiWebMessage(
     })
     const payload = buildStreamGeneratePayload({
       text,
+      attachments: uploadedAttachments,
       conversationId: cursor?.conversationId || sessionId || undefined,
       responseId: cursor?.responseId || undefined,
       candidateId: cursor?.candidateId || undefined,
@@ -1221,8 +1411,10 @@ async function recoverGeminiWebReplyFromHistory(
     if (attempt > 0) await sleep(1200 * attempt, undefined, { signal })
     const transcript = await fetchGeminiWebConversation(accountId, sessionId)
     signal.throwIfAborted()
-    const promptIdx = transcript.messages.findLastIndex(
-      (m) => m.role === 'user' && m.text.trim() === promptText.trim()
+    const normalizedPrompt = promptText.trim()
+    const promptIdx = transcript.messages.findLastIndex((m) =>
+      m.role === 'user' &&
+      (normalizedPrompt ? m.text.trim() === normalizedPrompt : !m.text.trim() && Boolean(m.media?.length))
     )
     if (promptIdx < 0) continue
     const reply = transcript.messages.slice(promptIdx + 1).find((m) => m.role === 'assistant' && (m.text || m.media?.length))

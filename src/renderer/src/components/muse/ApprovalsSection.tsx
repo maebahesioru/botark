@@ -1,5 +1,5 @@
 import { desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { adapterRegistry } from '@adapters/registry'
 import type { MuseApproval, MuseApprovalOption } from '@adapters/types'
 import { extractApprovalMetadata, resolveApprovalOptions } from '@shared/museApprovals'
@@ -69,6 +69,16 @@ export function ApprovalsSection({
   accountId: string
   platformId?: 'meta-muse' | 'grok' | 'hermes' | 'ds-bot'
 }) {
+  return <AccountApprovalsSection key={`${platformId}:${accountId}`} accountId={accountId} platformId={platformId} />
+}
+
+function AccountApprovalsSection({
+  accountId,
+  platformId = 'meta-muse'
+}: {
+  accountId: string
+  platformId?: 'meta-muse' | 'grok' | 'hermes' | 'ds-bot'
+}) {
   useDesktopLocale()
   const [pending, setPending] = useState<MuseApproval[]>([])
   const [history, setHistory] = useState<HistoryItem[]>([])
@@ -78,31 +88,53 @@ export function ApprovalsSection({
   const [busyId, setBusyId] = useState<string>()
   const [editId, setEditId] = useState<string>()
   const [editText, setEditText] = useState('')
-  const status = useBotStore((s) => s.accounts[accountId]?.status)
+  // Match MuseAdapter.listApprovals and Workspace Canvas: any non-offline account
+  // (including 'error' / 'connecting') may still hold pending Sentinel cards.
+  const active = useBotStore((s) => {
+    const status = s.accounts[accountId]?.status
+    return status !== undefined && status !== 'offline'
+  })
+  const request = useRef(0)
+  const mounted = useRef(false)
+
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const refresh = useCallback(async () => {
+    if (!mounted.current) return
     const adapter = adapterRegistry.get(platformId)
     if (!adapter?.listApprovals) return
+    const version = ++request.current
+    const current = () => mounted.current && request.current === version
     setLoading(true)
     setError(undefined)
     try {
-      setPending(await adapter.listApprovals(accountId))
+      const next = await adapter.listApprovals(accountId)
+      if (!current()) return
+      setPending(next)
       if (showHistory && platformId === 'meta-muse') {
         const muse = getBridge()?.muse
         if (muse?.rpc) {
           const histRaw = await muse.rpc({ accountId, method: 'egress.approval.history', params: {} }).catch(() => null)
-          setHistory(parseHistory(histRaw))
+          if (current()) setHistory(parseHistory(histRaw))
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (current()) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setLoading(false)
+      if (current()) setLoading(false)
     }
   }, [accountId, platformId, showHistory])
 
   useEffect(() => {
-    void refresh()
+    if (active) void refresh()
+    else setLoading(false)
+    return () => { request.current++ }
+  }, [refresh, active])
+
+  useEffect(() => {
     const adapter = adapterRegistry.get(platformId)
     if (!adapter?.subscribe) return
     return adapter.subscribe((event) => {
@@ -110,7 +142,7 @@ export function ApprovalsSection({
         setPending(event.pending)
       }
     })
-  }, [refresh, status, accountId, platformId])
+  }, [accountId, platformId])
 
   const decide = async (approvalId: string, option: MuseApprovalOption) => {
     const adapter = adapterRegistry.get(platformId)
@@ -122,11 +154,11 @@ export function ApprovalsSection({
         scope: option.scope,
         opensUrl: option.opensUrl
       })
-      await refresh()
+      if (mounted.current) await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusyId(undefined)
+      if (mounted.current) setBusyId(undefined)
     }
   }
 
@@ -144,13 +176,14 @@ export function ApprovalsSection({
         method: 'egress.approval.editable_message',
         params: { approval_id: approvalId }
       })
+      if (!mounted.current) return
       const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
       setEditText(String(o['message'] ?? o['body'] ?? o['text'] ?? JSON.stringify(raw, null, 2)))
       setEditId(approvalId)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusyId(undefined)
+      if (mounted.current) setBusyId(undefined)
     }
   }
 
@@ -164,12 +197,13 @@ export function ApprovalsSection({
         method: 'egress.approval.edit_message',
         params: { approval_id: approvalId, message: editText, text: editText }
       })
+      if (!mounted.current) return
       setEditId(undefined)
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusyId(undefined)
+      if (mounted.current) setBusyId(undefined)
     }
   }
 

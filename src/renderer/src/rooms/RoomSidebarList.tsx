@@ -1,4 +1,5 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
+import { roomDisplayTitle } from './roomTitle'
 import { memo, useRef, useState } from 'react'
 import { ChevronRight, MoreHorizontal, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
@@ -133,9 +134,9 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
           type="button"
           data-bot-row
           aria-current={selected}
-          aria-label={compact ? room.title : undefined}
+          aria-label={compact ? roomDisplayTitle(room) : undefined}
           onClick={() => openSidebarRoom(room.id)}
-          title={compact ? desktopCopy("{0}（可拖入 Bot）", "{0} (drop a bot here)", [(room.title)]) : room.title}
+          title={compact ? desktopCopy("{0}（可拖入 Bot）", "{0} (drop a bot here)", [(roomDisplayTitle(room))]) : roomDisplayTitle(room)}
           className={cn(
             'no-drag text-ink transition-colors focus-visible:outline-offset-[-2px]',
             compact
@@ -166,7 +167,7 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
               <span className="flex items-center gap-1">
                 {room.pinned && <Pin aria-hidden className="size-3 shrink-0 text-ink-muted" />}
                 <span className="truncate text-[13px] leading-[18px] font-medium tracking-tight">
-                  {room.title}
+                  {roomDisplayTitle(room)}
                 </span>
               </span>
               <span
@@ -189,7 +190,7 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
       {!renaming && (
         <Menu open={menuOpen} onOpenChange={setMenuOpen}>
           <MenuTrigger
-            aria-label={t('Actions for {name}', { name: room.title })}
+            aria-label={t('Actions for {name}', { name: roomDisplayTitle(room) })}
             className={cn(
               'press-icon absolute grid place-items-center rounded-full text-ink-muted',
               compact ? 'right-0 bottom-0 size-5 bg-canvas' : 'top-1/2 right-1.5 size-6 -translate-y-1/2',
@@ -242,7 +243,7 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
               event.preventDefault()
               const title = new FormData(event.currentTarget).get('title')
               if (typeof title !== 'string' || !title.trim()) return
-              renameRoom(room.id, title)
+              if (title.trim() !== room.title) renameRoom(room.id, title)
               setRenaming(false)
             }}
           >

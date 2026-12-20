@@ -368,6 +368,7 @@ export type MuseMainEvent =
       messageId: string
       text: string
       done: boolean
+      spontaneous?: boolean
       widgets?: MuseOptionWidgetView[]
       richWidgets?: MuseRichWidgetView[]
       tools?: MuseToolCallView[]
@@ -2194,18 +2195,26 @@ export interface GeminiWebAuthStatus {
   error?: string
 }
 
+export interface GeminiWebSendAttachment {
+  name: string
+  mimeType: string
+  size: number
+  dataBase64?: string
+}
+
 export interface GeminiWebSendRequest {
   accountId: string
   conversationId: string
   sessionId?: string
   text: string
+  attachments?: GeminiWebSendAttachment[]
   clientMessageId?: string
   gemId?: string
 }
 
 export type GeminiWebSendResponse =
   | { ok: true; sessionId: string; messageId: string }
-  | { ok: false; status: number; message: string }
+  | { ok: false; status: number; message: string; code?: string }
 
 export interface GeminiWebRpcRequest {
   accountId: string

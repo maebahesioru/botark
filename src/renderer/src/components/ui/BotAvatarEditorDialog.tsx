@@ -97,7 +97,7 @@ export function BotAvatarEditorDialog({ bot, open, onOpenChange }: BotAvatarEdit
         setTab('upload')
       }
       if (identity.displayName && /^(?:Meta Muse|Muse)(?:\s+\d+)?$/i.test(bot.name.trim())) {
-        renameBot(bot.id, `Muse · ${identity.displayName}`)
+        renameBot(bot.id, `Muse · ${identity.displayName}`, { lock: false })
       }
       if (identity.avatarDataUrl) {
         setMuseSyncHint(desktopCopy("已导入 Muse 虚拟形象{0}", "Imported Muse avatar{0}", [(identity.displayName ? `（${identity.displayName}）` : '')]))

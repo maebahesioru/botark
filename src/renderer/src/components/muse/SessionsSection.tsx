@@ -1,5 +1,5 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { MuseChatSessionView } from "@shared/ipc"
 import { EmptyLine, Section } from "@/components/info/Section"
 import { Button } from "@/components/ui/Button"
@@ -22,6 +22,10 @@ function formatTime(ms: number | null): string {
 }
 
 export function SessionsSection({ accountId }: { accountId: string }) {
+  return <AccountSessionsSection key={accountId} accountId={accountId} />
+}
+
+function AccountSessionsSection({ accountId }: { accountId: string }) {
   useDesktopLocale()
   const [items, setItems] = useState<MuseChatSessionView[]>([])
   const [loading, setLoading] = useState(false)
@@ -35,28 +39,43 @@ export function SessionsSection({ accountId }: { accountId: string }) {
   const [searchQuery, setSearchQuery] = useState("")
   const [searchHits, setSearchHits] = useState<Array<{ id: string; sessionId?: string; text: string }> | null>(null)
   const [searching, setSearching] = useState(false)
-  const status = useBotStore((s) => s.accounts[accountId]?.status)
+  const connected = useBotStore((s) => isOnlineAccountStatus(s.accounts[accountId]?.status))
   const bot = useBotStore((s) => s.bots.find((b) => b.id === s.selectedBotId))
   const switchMuseSession = useBotStore((s) => s.switchMuseSession)
   const startNewMuseSession = useBotStore((s) => s.startNewMuseSession)
+  const request = useRef(0)
+  const searchRequest = useRef(0)
+  const mounted = useRef(false)
+  const composing = useRef(false)
+
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const refresh = useCallback(async () => {
+    if (!mounted.current) return
     const muse = getBridge()?.muse
     if (!muse?.listSessions) return
+    const version = ++request.current
+    const current = () => mounted.current && request.current === version
     setLoading(true)
     setError(undefined)
     try {
-      setItems(await muse.listSessions(accountId))
+      const next = await muse.listSessions(accountId)
+      if (current()) setItems(next)
     } catch (err) {
-      setError(cleanSidebarError(err))
+      if (current()) setError(cleanSidebarError(err))
     } finally {
-      setLoading(false)
+      if (current()) setLoading(false)
     }
   }, [accountId])
 
   useEffect(() => {
-    if (isOnlineAccountStatus(status)) void refresh()
-  }, [refresh, status])
+    if (connected) void refresh()
+    else setLoading(false)
+    return () => { request.current++ }
+  }, [refresh, connected])
 
   useEffect(() => {
     const muse = getBridge()?.muse
@@ -83,14 +102,15 @@ export function SessionsSection({ accountId }: { accountId: string }) {
     setError(undefined)
     try {
       await muse.mutateSession(accountId, mutation)
+      if (!mounted.current) return
       setConfirmId(undefined)
       setConfirmOp(undefined)
       if (mutation.op === "rename") setRenameId(undefined)
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusyId(undefined)
+      if (mounted.current) setBusyId(undefined)
     }
   }
 
@@ -104,6 +124,7 @@ export function SessionsSection({ accountId }: { accountId: string }) {
   }
 
   const runChatSearch = async () => {
+    if (searching) return
     const q = searchQuery.trim()
     if (!q) {
       setSearchHits(null)
@@ -111,10 +132,13 @@ export function SessionsSection({ accountId }: { accountId: string }) {
     }
     const muse = getBridge()?.muse
     if (!muse?.rpc) return
+    const version = ++searchRequest.current
+    const current = () => mounted.current && searchRequest.current === version
     setSearching(true)
     setError(undefined)
     try {
       const raw = await muse.rpc({ accountId, method: "chat.search", params: { query: q, limit: 20 } })
+      if (!current()) return
       const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {}
       const list = (o["results"] ?? o["items"] ?? o["messages"] ?? (Array.isArray(raw) ? raw : [])) as unknown
       const hits: Array<{ id: string; sessionId?: string; text: string }> = []
@@ -133,9 +157,9 @@ export function SessionsSection({ accountId }: { accountId: string }) {
       }
       setSearchHits(hits)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (current()) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setSearching(false)
+      if (current()) setSearching(false)
     }
   }
 
@@ -153,7 +177,10 @@ export function SessionsSection({ accountId }: { accountId: string }) {
             setSearchQuery(e.target.value)
             if (!e.target.value.trim()) setSearchHits(null)
           }}
+          onCompositionStart={() => { composing.current = true }}
+          onCompositionEnd={() => { composing.current = false }}
           onKeyDown={(e) => {
+            if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return
             if (e.key === "Enter") void runChatSearch()
           }}
           placeholder={desktopCopy("搜索聊天内容…", "Search for chat content…")}
@@ -169,6 +196,7 @@ export function SessionsSection({ accountId }: { accountId: string }) {
             onClick={() => {
               setBusyId("__new__")
               void startNewMuseSession(bot.id).finally(() => {
+                if (!mounted.current) return
                 setBusyId(undefined)
                 void refresh()
               })
@@ -203,7 +231,9 @@ export function SessionsSection({ accountId }: { accountId: string }) {
                       size="sm"
                       onClick={() => {
                         setBusyId(h.sessionId!)
-                        void switchMuseSession(bot.id, h.sessionId!).finally(() => setBusyId(undefined))
+                        void switchMuseSession(bot.id, h.sessionId!).finally(() => {
+                          if (mounted.current) setBusyId(undefined)
+                        })
                       }}
                     >{desktopCopy("打开", "Open")}</Button>
                   )}
@@ -278,7 +308,9 @@ export function SessionsSection({ accountId }: { accountId: string }) {
                       disabled={busyId === item.id}
                       onClick={() => {
                         setBusyId(item.id)
-                        void switchMuseSession(bot.id, item.id).finally(() => setBusyId(undefined))
+                        void switchMuseSession(bot.id, item.id).finally(() => {
+                          if (mounted.current) setBusyId(undefined)
+                        })
                       }}
                     >
                       {isActive ? desktopCopy("刷新历史", "Refresh History") : desktopCopy("打开对话", "Open conversation")}

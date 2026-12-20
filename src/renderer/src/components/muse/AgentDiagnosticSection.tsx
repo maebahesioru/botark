@@ -1,5 +1,5 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { asObj } from '@shared/parse'
 import { Section } from '@/components/info/Section'
 import { Button } from '@/components/ui/Button'
@@ -7,7 +7,7 @@ import { TextInput } from '@/components/ui/Field'
 import { Select } from '@/components/ui/Select'
 import { RefreshButton } from '@/components/muse/RefreshButton'
 import { getBridge } from '@/lib/bridge'
-import { cleanSidebarError } from '@/lib/sidebarCompat'
+import { cleanSidebarError, isOnlineAccountStatus } from '@/lib/sidebarCompat'
 import { useBotStore } from '@/store/botStore'
 import { t } from '@/lib/i18n'
 
@@ -47,8 +47,12 @@ function parseActivityList(raw: unknown): ActivityLogItem[] {
  * Muse Agent Config, Model, Identity, VM Health, Subagents & Activity Log.
  */
 export function AgentDiagnosticSection({ accountId }: { accountId: string }) {
+  return <AccountAgentDiagnosticSection key={accountId} accountId={accountId} />
+}
+
+function AccountAgentDiagnosticSection({ accountId }: { accountId: string }) {
   useDesktopLocale()
-  const status = useBotStore((s) => s.accounts[accountId]?.status)
+  const connected = useBotStore((s) => isOnlineAccountStatus(s.accounts[accountId]?.status))
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string>()
@@ -59,10 +63,20 @@ export function AgentDiagnosticSection({ accountId }: { accountId: string }) {
   const [vmHealth, setVmHealth] = useState<string>()
   const [subagentsCount, setSubagentsCount] = useState<number>(0)
   const [activities, setActivities] = useState<ActivityLogItem[]>([])
+  const request = useRef(0)
+  const mounted = useRef(false)
+
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const refresh = useCallback(async () => {
+    if (!mounted.current) return
     const muse = getBridge()?.muse
     if (!muse?.rpc) return
+    const version = ++request.current
+    const current = () => mounted.current && request.current === version
     setLoading(true)
     setError(undefined)
     try {
@@ -73,6 +87,7 @@ export function AgentDiagnosticSection({ accountId }: { accountId: string }) {
         muse.rpc({ accountId, method: 'subagents.list', params: {} }).catch(() => null),
         muse.rpc({ accountId, method: 'activity.list', params: { limit: 20 } }).catch(() => null)
       ])
+      if (!current()) return
       if (modRaw && typeof modRaw === 'object') {
         const m = modRaw as Record<string, unknown>
         const cur = String(m['model'] ?? m['current_model'] ?? m['id'] ?? m['name'] ?? '')
@@ -100,15 +115,17 @@ export function AgentDiagnosticSection({ accountId }: { accountId: string }) {
       }
       setActivities(actRaw ? parseActivityList(actRaw) : [])
     } catch (err) {
-      setError(cleanSidebarError(err))
+      if (current()) setError(cleanSidebarError(err))
     } finally {
-      setLoading(false)
+      if (current()) setLoading(false)
     }
   }, [accountId])
 
   useEffect(() => {
-    if (status === 'online' || status === 'busy' || status === 'attention') void refresh()
-  }, [refresh, status])
+    if (connected) void refresh()
+    else setLoading(false)
+    return () => { request.current++ }
+  }, [refresh, connected])
 
   const saveModel = async () => {
     const m = modelName.trim()
@@ -120,12 +137,13 @@ export function AgentDiagnosticSection({ accountId }: { accountId: string }) {
     setHint(undefined)
     try {
       await muse.rpc({ accountId, method: 'model.set', params: { model: m, id: m } })
+      if (!mounted.current) return
       setHint(desktopCopy("模型已更新", "Model updated"))
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setSaving(false)
+      if (mounted.current) setSaving(false)
     }
   }
 

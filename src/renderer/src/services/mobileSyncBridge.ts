@@ -7,17 +7,20 @@ import {
 } from './mobileSnapshotBuilder'
 import { adapterRegistry } from '@adapters/registry'
 import type { AdapterEvent, PlatformId } from '@adapters/types'
-import type { HermesApprovalView } from '@shared/ipc'
 import { createId } from '@shared/id'
 import {
   diffMobileSnapshots,
   MOBILE_ROOM_DEFAULT_TURN_LIMIT,
   validateMobileRoomCreateInput,
+  type MobileDecisionDecideCommand,
+  type MobileDecisionDecideResult,
   type MobileRoomCreateCommand,
   type MobileRoomCreateResult,
   type MobileRoomSendCommand,
   type MobileSendCommand,
   type MobileSendResult,
+  type MobileSyncedApproval,
+  type MobileSyncedDecision,
   type MobileSyncStateView,
   type MobileWorkspaceSnapshot,
   type MobileWorkspaceSnapshotUpdate
@@ -26,13 +29,98 @@ import { getBridge } from '@/lib/bridge'
 import { isHumanRoomMessage, supportsCollabRooms } from '@/rooms/model'
 import { addRoom, stopRoom, submitBrief, useRooms } from '@/rooms/roomStore'
 import { useBotStore } from '@/store/botStore'
+import {
+  collectApprovalDecisions,
+  createAdapterApprovalDecisionSource,
+  createDecisionSourceRegistry,
+  createDecisionTimestampTracker,
+  findDecisionForCommand,
+  toMobileDecisionDecideResult,
+  toMobileSyncedApproval,
+  toMobileSyncedDecision,
+  type ApprovalDecisionTarget,
+  type DecisionItem,
+  type DecisionSource
+} from '@/workspace/decisionsModel'
 
 const SNAPSHOT_DEBOUNCE_MS = 750
 const SNAPSHOT_MAX_WAIT_MS = 3_000
 const MAX_RECENT_ROOM_CREATES = 256
 
-let latestApprovals: Record<string, HermesApprovalView[]> = {}
+let latestApprovals: Record<string, MobileSyncedApproval[]> = {}
+let latestDecisions: DecisionItem[] = []
+let latestSyncedDecisions: MobileSyncedDecision[] = []
+const approvalTimestamps = createDecisionTimestampTracker()
 const recentRoomCreates = new Map<string, { fingerprint: string; roomId: string }>()
+
+export function selectMobileApprovalTargets(
+  accounts: ReturnType<typeof useBotStore.getState>['accounts'],
+  bots: ReturnType<typeof useBotStore.getState>['bots']
+): ApprovalDecisionTarget[] {
+  const targets: ApprovalDecisionTarget[] = []
+  for (const account of Object.values(accounts)) {
+    if (account.status === 'offline') continue
+    const adapter = adapterRegistry.get(account.platformId)
+    if (!adapter?.listApprovals || !adapter.decideApproval) continue
+    const bot =
+      bots.find((candidate) => candidate.activeAccountId === account.id) ??
+      bots.find((candidate) => candidate.accountIds.includes(account.id))
+    targets.push({
+      accountId: account.id,
+      platformId: account.platformId,
+      ...(bot ? { botId: bot.id } : {})
+    })
+  }
+  return targets.sort((a, b) => a.accountId.localeCompare(b.accountId))
+}
+
+function recomputeDecisions(extra: readonly DecisionItem[] = []): MobileSyncedDecision[] {
+  const store = useBotStore.getState()
+  const targets = selectMobileApprovalTargets(store.accounts, store.bots)
+  const approvalDecisions = collectApprovalDecisions(latestApprovals, targets, Date.now(), approvalTimestamps)
+  const byId = new Map<string, DecisionItem>()
+  for (const item of [...approvalDecisions, ...extra]) {
+    if (!byId.has(item.id)) byId.set(item.id, item)
+  }
+  const nextDecisions = [...byId.values()].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+  const sameItems =
+    nextDecisions.length === latestDecisions.length &&
+    nextDecisions.every((item, index) => item === latestDecisions[index])
+  if (sameItems) return latestSyncedDecisions
+  const nextSynced = nextDecisions.map(toMobileSyncedDecision)
+  const sameWire =
+    nextSynced.length === latestSyncedDecisions.length &&
+    nextSynced.every((item, index) => {
+      const prev = latestSyncedDecisions[index]
+      return (
+        prev !== undefined &&
+        prev.id === item.id &&
+        prev.status === item.status &&
+        prev.resolvedOptionId === item.resolvedOptionId &&
+        prev.title === item.title &&
+        prev.detail === item.detail &&
+        prev.createdAt === item.createdAt &&
+        prev.expiresAt === item.expiresAt &&
+        prev.botId === item.botId &&
+        prev.roomId === item.roomId &&
+        prev.options.length === item.options.length &&
+        prev.options.every((opt, i) => {
+          const p = item.options[i]
+          return (
+            p?.id === opt.id &&
+            p?.label === opt.label &&
+            p?.style === opt.style &&
+            p?.scope === opt.scope &&
+            p?.decision === opt.decision &&
+            p?.opensUrl === opt.opensUrl
+          )
+        })
+      )
+    })
+  latestDecisions = nextDecisions
+  if (!sameWire) latestSyncedDecisions = nextSynced
+  return latestSyncedDecisions
+}
 
 function botIdForEvent(idOrAccount: string): string {
   const { bots } = useBotStore.getState()
@@ -159,11 +247,15 @@ function createCompanionRoom(
   }
 }
 
+export interface MobileSyncBridgeOptions {
+  decisionSources?: readonly DecisionSource[]
+}
+
 /**
  * Connects BotArk Desktop's renderer store & adapters to the local zero-server
  * MobileSyncServer running in the Electron main process.
  */
-export function startMobileSyncBridge(): () => void {
+export function startMobileSyncBridge(options: MobileSyncBridgeOptions = {}): () => void {
   const mobileSync = getBridge()?.mobileSync
   if (!mobileSync) return () => undefined
 
@@ -197,7 +289,8 @@ export function startMobileSyncBridge(): () => void {
   }
 
   const pushWorkspaceSnapshot = (): MobileWorkspaceSnapshot => {
-    const next = buildSnapshot(scheduleSnapshotPush, latestApprovals)
+    const syncedDecisions = recomputeDecisions()
+    const next = buildSnapshot(scheduleSnapshotPush, latestApprovals, syncedDecisions)
     if (!lastSyncedSnapshot || !mobileSync.pushSnapshotPatch) {
       sendFullSnapshot(next)
       return next
@@ -221,11 +314,76 @@ export function startMobileSyncBridge(): () => void {
     }, delay)
   }
 
-  const publishApprovals = (accountId: string, pending: HermesApprovalView[]) => {
-    latestApprovals = { ...latestApprovals, [accountId]: pending }
+  const publishApprovals = (accountId: string, pending: readonly MobileSyncedApproval[]) => {
+    const now = Date.now()
+    const store = useBotStore.getState()
+    const platformId = store.accounts[accountId]?.platformId ?? 'meta-muse'
+    const enriched = pending.map((approval) =>
+      toMobileSyncedApproval(approval, approvalTimestamps.resolve(`${platformId}:${accountId}:${approval.id}`, approval, now))
+    )
+    latestApprovals = { ...latestApprovals, [accountId]: enriched }
+    const syncedDecisions = recomputeDecisions()
     if (!hasClients()) return
-    mobileSync.pushEvent({ type: 'approvals', accountId, pending })
+    mobileSync.pushEvent({ type: 'approvals', accountId, pending: enriched })
+    mobileSync.pushEvent({ type: 'decisions', decisions: syncedDecisions })
     scheduleSnapshotPush()
+  }
+
+  const refreshAccountApprovals = async (
+    accountId: string,
+    platformId: PlatformId,
+    decidedApprovalId?: string
+  ): Promise<void> => {
+    const adapter = adapterRegistry.get(platformId)
+    const current = latestApprovals[accountId]
+    try {
+      const refreshed = await adapter?.listApprovals?.(accountId)
+      // A live update may have arrived while the refresh was in flight.
+      if (latestApprovals[accountId] !== current) return
+      publishApprovals(
+        accountId,
+        refreshed ?? (decidedApprovalId ? (current ?? []).filter((a) => a.id !== decidedApprovalId) : current ?? [])
+      )
+    } catch {
+      if (decidedApprovalId && current) {
+        publishApprovals(accountId, current.filter((a) => a.id !== decidedApprovalId))
+      }
+    }
+  }
+
+  const decisionRegistry = createDecisionSourceRegistry([
+    createAdapterApprovalDecisionSource((platformId) => adapterRegistry.get(platformId)),
+    ...(options.decisionSources ?? [])
+  ])
+
+  const handleDecideDecisionCommand = async (
+    command: MobileDecisionDecideCommand
+  ): Promise<MobileDecisionDecideResult> => {
+    recomputeDecisions()
+    let item = findDecisionForCommand(latestDecisions, command)
+    if (!item) {
+      const listed = await decisionRegistry.list()
+      item = findDecisionForCommand(listed, command)
+    }
+    if (!item) {
+      return { ok: false, status: 404, code: 'unknown_decision', message: 'Decision not found on the desktop' }
+    }
+    const outcome = await decisionRegistry.decide(item, command.optionId)
+    if ((outcome.ok || outcome.code === 'already_resolved') && item.approvalId) {
+      await refreshAccountApprovals(item.accountId, item.platformId, item.approvalId)
+    } else if (outcome.ok) {
+      const syncedDecisions = recomputeDecisions()
+      if (hasClients()) mobileSync.pushEvent({ type: 'decisions', decisions: syncedDecisions })
+      scheduleSnapshotPush()
+    }
+    return toMobileDecisionDecideResult(item.id, outcome)
+  }
+
+  const refreshApprovalTargets = () => {
+    const store = useBotStore.getState()
+    for (const target of selectMobileApprovalTargets(store.accounts, store.bots)) {
+      void refreshAccountApprovals(target.accountId, target.platformId)
+    }
   }
 
   // Push whenever bots, groups, accounts, or messages change
@@ -319,20 +477,7 @@ export function startMobileSyncBridge(): () => void {
         })
         break
       case 'approvals':
-        publishApprovals(
-          event.accountId,
-          event.pending.map((a) => ({
-            id: a.id,
-            status: a.status,
-            title: a.title,
-            detail: a.detail,
-            approvalType: a.approvalType,
-            host: a.host,
-            decisionOptions: a.decisionOptions,
-            reason: a.reason,
-            raw: a.raw
-          }))
-        )
+        publishApprovals(event.accountId, event.pending)
         break
     }
   }
@@ -349,6 +494,7 @@ export function startMobileSyncBridge(): () => void {
       return pushWorkspaceSnapshot()
     })
   )
+  const unsubscribeDecisionDecide = mobileSync.onDecideDecisionCommand?.(handleDecideDecisionCommand)
 
   // Execute the remaining commands sent from paired devices.
   const unsubCommands = mobileSync.onCommand((cmd) => {
@@ -379,14 +525,11 @@ export function startMobileSyncBridge(): () => void {
       const adapter = adapterRegistry.get(cmd.platformId)
       if (adapter?.decideApproval) {
         void adapter
-          .decideApproval(cmd.accountId, cmd.approvalId, cmd.decision)
-          .then(async () => {
-            const current = latestApprovals[cmd.accountId]
-            const refreshed = await adapter.listApprovals?.(cmd.accountId).catch(() => undefined)
-            // A live update may have arrived while the refresh was in flight.
-            if (latestApprovals[cmd.accountId] !== current) return
-            publishApprovals(cmd.accountId, refreshed ?? (current ?? []).filter((a) => a.id !== cmd.approvalId))
+          .decideApproval(cmd.accountId, cmd.approvalId, cmd.decision, {
+            ...(cmd.scope ? { scope: cmd.scope } : {}),
+            ...(cmd.opensUrl ? { opensUrl: cmd.opensUrl } : {})
           })
+          .then(() => refreshAccountApprovals(cmd.accountId, cmd.platformId, cmd.approvalId))
           .catch(() => {
             const current = latestApprovals[cmd.accountId]
             if (current) publishApprovals(cmd.accountId, current)
@@ -404,15 +547,17 @@ export function startMobileSyncBridge(): () => void {
       // A pending store update can share the same snapshot as the explicit request.
       const publishSnapshot = timer !== null
       cancelSnapshotPush()
-      sendFullSnapshot(buildSnapshot(scheduleSnapshotPush, latestApprovals), {
+      sendFullSnapshot(buildSnapshot(scheduleSnapshotPush, latestApprovals, recomputeDecisions()), {
         snapshotRequestId: st.snapshotRequestId,
         publishSnapshot
       })
+      if (hasClients()) refreshApprovalTargets()
     }
   })
   void mobileSync.getState().then((st) => {
     if (disposed || status) return
     status = st
+    if (hasClients()) refreshApprovalTargets()
     scheduleSnapshotPush()
   }).catch(() => undefined)
 
@@ -424,6 +569,7 @@ export function startMobileSyncBridge(): () => void {
     unsubscribeSend()
     unsubscribeRoomSend?.()
     unsubscribeRoomCreate?.()
+    unsubscribeDecisionDecide?.()
     unsubCommands()
     unsubState()
     for (const u of adapterUnsubs) u()

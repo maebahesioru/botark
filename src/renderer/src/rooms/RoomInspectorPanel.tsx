@@ -1,4 +1,5 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
+import { roomDisplayTitle } from './roomTitle'
 import { useEffect, useMemo, useState } from 'react'
 import { getPlatform } from '@adapters/platforms'
 import { adapterRegistry } from '@adapters/registry'
@@ -116,7 +117,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
               />
             ) : (
               <p className="truncate text-[15px] leading-5 font-semibold tracking-tight text-ink">
-                {room.title}
+                {roomDisplayTitle(room)}
               </p>
             )}
             <p className="mt-0.5 text-[12px] text-ink-muted">{room.members.length}{desktopCopy(" 位成员", " Members")}</p>

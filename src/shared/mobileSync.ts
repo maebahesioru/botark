@@ -32,7 +32,9 @@ export const MOBILE_SYNC_CHANNELS = {
   sendRoomCommand: 'bothub:mobile-sync:send-room-command',
   sendCommandResult: 'bothub:mobile-sync:send-command-result',
   createRoomCommand: 'bothub:mobile-sync:create-room-command',
-  createRoomCommandResult: 'bothub:mobile-sync:create-room-command-result'
+  createRoomCommandResult: 'bothub:mobile-sync:create-room-command-result',
+  decideDecisionCommand: 'bothub:mobile-sync:decide-decision-command',
+  decideDecisionCommandResult: 'bothub:mobile-sync:decide-decision-command-result'
 } as const
 
 export interface MobileSyncedAccount {
@@ -72,7 +74,7 @@ export interface MobileSyncedMessage {
   role: 'user' | 'bot'
   text: string
   createdAt: number
-  delivery?: 'sending' | 'accepted' | 'sent' | 'failed' | 'no-reply'
+  delivery?: 'sending' | 'accepted' | 'sent' | 'failed' | 'no-reply' | 'superseded'
   error?: string
   tools?: MuseToolCallView[]
   media?: MuseMediaPartView[]
@@ -143,6 +145,59 @@ export interface MobileSyncedRoom {
   updatedAtMs: number
 }
 
+export interface MobileApprovalOptionDetailView {
+  kind: string
+  label?: string
+  labelKind?: string
+  scope?: string
+  opensUrl?: string
+}
+
+/**
+ * Wire approval record. Clients without `decisions-v1` receive only the legacy
+ * `HermesApprovalView` fields (see `stripDecisionsFromApprovalList`); clients
+ * advertising `decisions-v1` also receive per-option metadata and timestamps.
+ */
+export interface MobileSyncedApproval extends HermesApprovalView {
+  hasExplicitTitle?: boolean
+  decisionOptionDetails?: MobileApprovalOptionDetailView[]
+  createdAt?: number
+  expiresAt?: number
+}
+
+export type MobileDecisionSource = 'hermes' | 'muse-sentinel' | 'internal'
+export type MobileDecisionStatus = 'pending' | 'resolved' | 'expired'
+export type MobileDecisionOptionStyle = 'primary' | 'danger' | 'default'
+
+export interface MobileSyncedDecisionOption {
+  id: string
+  label: string
+  style?: MobileDecisionOptionStyle
+  /** Adapter decision kind (e.g. `allow_once`, `deny`, or a Sentinel custom kind). */
+  decision?: string
+  scope?: string
+  opensUrl?: string
+  labelVariant?: string
+  serviceName?: string
+}
+
+export interface MobileSyncedDecision {
+  id: string
+  source: MobileDecisionSource
+  botId?: string
+  roomId?: string
+  accountId: string
+  platformId: MobilePlatformId
+  approvalId?: string
+  title: string
+  detail?: string
+  createdAt: number
+  expiresAt?: number
+  status: MobileDecisionStatus
+  resolvedOptionId?: string
+  options: MobileSyncedDecisionOption[]
+}
+
 export interface MobileWorkspaceSnapshot {
   version: 1
   updatedAtMs: number
@@ -152,8 +207,9 @@ export interface MobileWorkspaceSnapshot {
   bots: MobileSyncedBot[]
   accounts: Record<string, MobileSyncedAccount>
   messages: Record<string, MobileSyncedMessage[]>
-  approvals: Record<string, HermesApprovalView[]>
+  approvals: Record<string, MobileSyncedApproval[]>
   rooms?: MobileSyncedRoom[]
+  decisions?: MobileSyncedDecision[]
 }
 
 // Optional metadata used only on the existing desktop snapshot IPC channel.
@@ -184,6 +240,102 @@ export const MOBILE_SYNC_ORCA_PLATFORM_CAPABILITY = 'orca-platform-v1' as const
  * updated phones paired with older desktops never see the flag.
  */
 export const MOBILE_SYNC_ROOM_CREATE_CAPABILITY = 'room-create-v1' as const
+
+/**
+ * Advertised by companion builds that render the unified Decision Inbox with
+ * quick-reply option buttons (`POST /api/mobile/v1/decisions/:id/decide`).
+ * Snapshots, patches, and live `approvals` events include `decisions` and
+ * enriched per-option approval metadata only for clients that advertise this
+ * flag; the desktop echoes `decisions-v1` in `capabilities` only to those
+ * clients so legacy phones keep byte-identical payloads.
+ */
+export const MOBILE_SYNC_DECISIONS_CAPABILITY = 'decisions-v1' as const
+
+export function serverCapabilitiesForMobileClient(capabilities: {
+  supportsRoomCreate?: boolean
+  supportsDecisions?: boolean
+}): string[] | undefined {
+  const out: string[] = []
+  if (capabilities.supportsRoomCreate) out.push(MOBILE_SYNC_ROOM_CREATE_CAPABILITY)
+  if (capabilities.supportsDecisions) out.push(MOBILE_SYNC_DECISIONS_CAPABILITY)
+  return out.length > 0 ? out : undefined
+}
+
+function hasDecisionApprovalMetadata(approval: MobileSyncedApproval): boolean {
+  return (
+    approval.hasExplicitTitle !== undefined ||
+    approval.decisionOptionDetails !== undefined ||
+    approval.createdAt !== undefined ||
+    approval.expiresAt !== undefined
+  )
+}
+
+/**
+ * Removes `decisions-v1`-only approval metadata while preserving the exact
+ * legacy `HermesApprovalView` key order. Reuses approval objects and account
+ * lists by reference when no metadata is present.
+ */
+export function stripDecisionsFromApprovalList(
+  list: readonly MobileSyncedApproval[]
+): MobileSyncedApproval[] {
+  if (!list.some(hasDecisionApprovalMetadata)) return list as MobileSyncedApproval[]
+  return list.map((approval) => {
+    if (!hasDecisionApprovalMetadata(approval)) return approval
+    return {
+      id: approval.id,
+      status: approval.status,
+      title: approval.title,
+      ...(approval.detail !== undefined ? { detail: approval.detail } : {}),
+      ...(approval.approvalType !== undefined ? { approvalType: approval.approvalType } : {}),
+      ...(approval.host !== undefined ? { host: approval.host } : {}),
+      ...(approval.decisionOptions !== undefined ? { decisionOptions: approval.decisionOptions } : {}),
+      ...(approval.reason !== undefined ? { reason: approval.reason } : {}),
+      ...(approval.raw !== undefined ? { raw: approval.raw } : {})
+    }
+  })
+}
+
+export function stripDecisionsFromApprovalsMap(
+  approvals: Record<string, MobileSyncedApproval[]>
+): Record<string, MobileSyncedApproval[]> {
+  if (!Object.values(approvals).some((list) => list.some(hasDecisionApprovalMetadata))) return approvals
+  return Object.fromEntries(
+    Object.entries(approvals).map(([accountId, list]) => [accountId, stripDecisionsFromApprovalList(list)])
+  )
+}
+
+/**
+ * Returns a snapshot without `decisions` or `decisions-v1` approval option
+ * metadata, for companion clients that have not advertised `decisions-v1`.
+ */
+export function stripDecisionsFromMobileSnapshot(
+  snapshot: MobileWorkspaceSnapshot
+): MobileWorkspaceSnapshot {
+  const approvals = stripDecisionsFromApprovalsMap(snapshot.approvals)
+  if (snapshot.decisions === undefined && approvals === snapshot.approvals) return snapshot
+  return {
+    version: 1,
+    updatedAtMs: snapshot.updatedAtMs,
+    hostName: snapshot.hostName,
+    selectedBotId: snapshot.selectedBotId,
+    groups: snapshot.groups,
+    bots: snapshot.bots,
+    accounts: snapshot.accounts,
+    messages: snapshot.messages,
+    approvals,
+    ...(snapshot.rooms !== undefined ? { rooms: snapshot.rooms } : {})
+  }
+}
+
+function isOrcaDecision(
+  decision: MobileSyncedDecision,
+  orcaBotIds: ReadonlySet<string>,
+  orcaAccountIds: ReadonlySet<string>
+): boolean {
+  if (orcaAccountIds.has(decision.accountId)) return true
+  if (decision.botId && orcaBotIds.has(decision.botId)) return true
+  return decision.source !== 'internal' && decision.platformId === 'orca'
+}
 
 export const MOBILE_ROOM_MIN_MEMBERS = 2
 export const MOBILE_ROOM_MAX_MEMBERS = 12
@@ -216,7 +368,10 @@ export function stripOrcaFromMobileSnapshot(
   const hasOrcaRoomMember = (snapshot.rooms ?? []).some((room) =>
     room.members.some((member) => member.platformId === 'orca')
   )
-  if (orcaBotIds.size === 0 && orcaAccountIds.size === 0 && !hasOrcaRoomMember) {
+  const hasOrcaDecision = (snapshot.decisions ?? []).some((decision) =>
+    isOrcaDecision(decision, orcaBotIds, orcaAccountIds)
+  )
+  if (orcaBotIds.size === 0 && orcaAccountIds.size === 0 && !hasOrcaRoomMember && !hasOrcaDecision) {
     return snapshot
   }
 
@@ -252,6 +407,10 @@ export function stripOrcaFromMobileSnapshot(
     })
   }
 
+  const decisions = snapshot.decisions
+    ? snapshot.decisions.filter((decision) => !isOrcaDecision(decision, orcaBotIds, orcaAccountIds))
+    : undefined
+
   return {
     version: 1,
     updatedAtMs: snapshot.updatedAtMs,
@@ -265,7 +424,8 @@ export function stripOrcaFromMobileSnapshot(
     accounts,
     messages,
     approvals,
-    ...(rooms !== undefined ? { rooms } : {})
+    ...(rooms !== undefined ? { rooms } : {}),
+    ...(decisions !== undefined ? { decisions } : {})
   }
 }
 
@@ -282,7 +442,7 @@ export interface MobileWorkspaceSnapshotPatch {
   groups?: MobileSyncedGroup[]
   bots?: MobileSyncedBot[]
   accounts?: Record<string, MobileSyncedAccount>
-  approvals?: Record<string, HermesApprovalView[]>
+  approvals?: Record<string, MobileSyncedApproval[]>
   messages?: {
     upsert: Record<string, MobileSyncedMessage[]>
     remove: string[]
@@ -290,6 +450,28 @@ export interface MobileWorkspaceSnapshotPatch {
   rooms?: {
     upsert: MobileSyncedRoomPatch[]
     remove: string[]
+  }
+  decisions?: MobileSyncedDecision[]
+}
+
+/** Strips `decisions-v1` fields from a patch while keeping revision continuity for legacy patch clients. */
+export function stripDecisionsFromMobileSnapshotPatch(
+  patch: MobileWorkspaceSnapshotPatch
+): MobileWorkspaceSnapshotPatch {
+  const approvals = patch.approvals ? stripDecisionsFromApprovalsMap(patch.approvals) : undefined
+  if (patch.decisions === undefined && (!patch.approvals || approvals === patch.approvals)) return patch
+  return {
+    epoch: patch.epoch,
+    baseRevision: patch.baseRevision,
+    revision: patch.revision,
+    updatedAtMs: patch.updatedAtMs,
+    ...(patch.selectedBotId !== undefined ? { selectedBotId: patch.selectedBotId } : {}),
+    ...(patch.groups !== undefined ? { groups: patch.groups } : {}),
+    ...(patch.bots !== undefined ? { bots: patch.bots } : {}),
+    ...(patch.accounts !== undefined ? { accounts: patch.accounts } : {}),
+    ...(approvals !== undefined ? { approvals } : {}),
+    ...(patch.messages !== undefined ? { messages: patch.messages } : {}),
+    ...(patch.rooms !== undefined ? { rooms: patch.rooms } : {})
   }
 }
 
@@ -366,6 +548,10 @@ export function diffMobileSnapshots(
   }
   if (prev.approvals !== next.approvals) {
     patch.approvals = next.approvals
+    changed = true
+  }
+  if (prev.decisions !== next.decisions && next.decisions !== undefined) {
+    patch.decisions = next.decisions
     changed = true
   }
 
@@ -471,6 +657,8 @@ export function applyMobileSnapshotPatch(
     rooms = merged
   }
 
+  const decisions = patch.decisions !== undefined ? patch.decisions : base.decisions
+
   return {
     version: 1,
     updatedAtMs: patch.updatedAtMs,
@@ -481,7 +669,8 @@ export function applyMobileSnapshotPatch(
     accounts: patch.accounts ?? base.accounts,
     messages,
     approvals: patch.approvals ?? base.approvals,
-    ...(rooms !== undefined ? { rooms } : {})
+    ...(rooms !== undefined ? { rooms } : {}),
+    ...(decisions !== undefined ? { decisions } : {})
   }
 }
 
@@ -557,7 +746,11 @@ export type MobileBridgeLiveEvent =
   | {
       type: 'approvals'
       accountId: string
-      pending: HermesApprovalView[]
+      pending: MobileSyncedApproval[]
+    }
+  | {
+      type: 'decisions'
+      decisions: MobileSyncedDecision[]
     }
 
 export interface MobileOutboundAttachment {
@@ -724,6 +917,67 @@ export type MobileSendResult =
   | { ok: true; messageId: string }
   | { ok: false; status: 400 | 404 | 409 | 503; message: string }
 
+export interface MobileDecisionDecideCommand {
+  deviceId?: string
+  decisionId: string
+  accountId: string
+  approvalId?: string
+  platformId?: MobilePlatformId
+  optionId: string
+  clientRequestId?: string
+}
+
+export type MobileDecisionDecideErrorCode =
+  | 'invalid_request'
+  | 'invalid_option'
+  | 'unknown_decision'
+  | 'already_resolved'
+  | 'decision_expired'
+  | 'duplicate_request'
+  | 'unavailable'
+  | 'failed'
+
+export type MobileDecisionDecideResult =
+  | {
+      ok: true
+      decisionId: string
+      optionId: string
+      status: 'resolved'
+      alreadyResolved?: boolean
+    }
+  | {
+      ok: false
+      status: 400 | 401 | 404 | 409 | 410 | 503
+      code: MobileDecisionDecideErrorCode
+      message: string
+    }
+
+export function validateMobileDecisionDecideInput(
+  raw: unknown
+):
+  | { ok: true; optionId: string; clientRequestId?: string }
+  | { ok: false; code: 'invalid_request'; message: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, code: 'invalid_request', message: 'JSON object expected' }
+  }
+  const body = raw as Record<string, unknown>
+  const optionId = body['optionId']
+  if (typeof optionId !== 'string' || !optionId.trim() || optionId.length > 256 || optionId.trim() !== optionId) {
+    return { ok: false, code: 'invalid_request', message: 'optionId must be a non-empty string' }
+  }
+  let clientRequestId: string | undefined
+  if (body['clientRequestId'] !== undefined) {
+    if (
+      typeof body['clientRequestId'] !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(body['clientRequestId'])
+    ) {
+      return { ok: false, code: 'invalid_request', message: 'Invalid client request ID' }
+    }
+    clientRequestId = body['clientRequestId']
+  }
+  return { ok: true, optionId, ...(clientRequestId !== undefined ? { clientRequestId } : {}) }
+}
+
 export type MobileRelayCommand =
   | {
       kind: 'stopGeneration'
@@ -743,6 +997,8 @@ export type MobileRelayCommand =
       platformId: MobilePlatformId
       approvalId: string
       decision: 'allow_once' | 'allow_session' | 'allow_always' | 'deny' | 'deny_always'
+      scope?: string
+      opensUrl?: string
     }
 
 export interface PairingUriParts {

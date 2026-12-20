@@ -7,6 +7,8 @@ import type { AdapterListener } from '@adapters/types'
 import type { OrcaRpcRequest, OrcaRpcResponse } from '@shared/ipc'
 import {
   applyMobileSnapshotPatch,
+  type MobileDecisionDecideCommand,
+  type MobileDecisionDecideResult,
   type MobileRelayCommand,
   type MobileRoomCreateCommand,
   type MobileRoomCreateResult,
@@ -28,6 +30,7 @@ let onStateChanged: (status: MobileSyncStateView) => void
 let onSendCommand: (command: MobileSendCommand) => MobileSendResult
 let onSendRoomCommand: (command: MobileRoomSendCommand) => MobileSendResult
 let onCreateRoomCommand: (command: MobileRoomCreateCommand) => MobileRoomCreateResult
+let onDecideDecisionCommand: (command: MobileDecisionDecideCommand) => Promise<MobileDecisionDecideResult> | MobileDecisionDecideResult
 const accountId = 'snapshot-account'
 const approval = { id: 'approval', status: 'pending', title: 'Fixture approval' }
 const otherApproval = { id: 'other', status: 'pending', title: 'Other approval' }
@@ -62,6 +65,7 @@ beforeEach(() => {
     onSendCommand: (listener: typeof onSendCommand) => { onSendCommand = listener; return unsubscribe },
     onSendRoomCommand: (listener: typeof onSendRoomCommand) => { onSendRoomCommand = listener; return unsubscribe },
     onCreateRoomCommand: (listener: typeof onCreateRoomCommand) => { onCreateRoomCommand = listener; return unsubscribe },
+    onDecideDecisionCommand: (listener: typeof onDecideDecisionCommand) => { onDecideDecisionCommand = listener; return unsubscribe },
     onCommand: (listener: typeof onCommand) => { onCommand = listener; return unsubscribe }
   } } })
   adapter = new HermesAdapter()
@@ -150,6 +154,136 @@ describe('mobile snapshots', () => {
     await vi.advanceTimersByTimeAsync(750)
 
     expect(snapshots.mock.lastCall?.[0].approvals[accountId]).toMatchObject([otherApproval])
+  })
+
+  it('publishes unified decisions with option metadata and resolves mobile decision commands idempotently', async () => {
+    const museApproval = {
+      id: 'appr_net',
+      status: 'pending',
+      title: 'Connect to github.com',
+      hasExplicitTitle: true,
+      host: 'github.com',
+      decisionOptions: ['allow_always', 'deny'] as Array<'allow_always' | 'deny'>,
+      decisionOptionDetails: [
+        { kind: 'allow_always', scope: 'destination_domain', label: 'Always allow GitHub' },
+        { kind: 'deny' }
+      ]
+    }
+    stop?.()
+    const museDecide = vi.fn().mockResolvedValue(undefined)
+    const museList = vi.fn().mockResolvedValue([])
+    let onMuseEvent: AdapterListener = () => undefined
+    const museAdapter = {
+      id: 'meta-muse' as const,
+      name: 'Meta Muse',
+      listAccounts: async () => [],
+      connect: async () => 'online' as const,
+      disconnect: async () => {},
+      sendMessage: async () => ({ messageId: 'm', acceptedAt: 1 }),
+      subscribe: (listener: AdapterListener) => { onMuseEvent = listener; return () => undefined },
+      onMessage: () => () => undefined,
+      getStatus: () => 'online' as const,
+      listApprovals: museList,
+      decideApproval: museDecide
+    }
+    vi.spyOn(adapterRegistry, 'list').mockReturnValue([adapter, museAdapter])
+    vi.spyOn(adapterRegistry, 'get').mockImplementation((id) => (id === 'meta-muse' ? museAdapter : adapter))
+    useBotStore.setState((s) => ({
+      accounts: {
+        ...s.accounts,
+        acc_muse: { id: 'acc_muse', platformId: 'meta-muse', status: 'online', handle: '@muse', displayName: 'Muse' }
+      }
+    }))
+    stop = startMobileSyncBridge()
+    onStateChanged(connected)
+    onAdapterEvent({ type: 'approvals', accountId, pending: [approval] })
+    onMuseEvent({ type: 'approvals', accountId: 'acc_muse', pending: [museApproval] })
+    await vi.advanceTimersByTimeAsync(750)
+
+    const decisionEvents = publishEvent.mock.calls
+      .map(([ev]) => ev as { type: string; decisions?: Array<{ id: string; options: Array<{ id: string; scope?: string }> }> })
+      .filter((ev) => ev.type === 'decisions')
+    const latestDecisions = decisionEvents.at(-1)?.decisions ?? []
+    expect(latestDecisions.map((d) => d.id)).toEqual([
+      `hermes:${accountId}:${approval.id}`,
+      'muse-sentinel:acc_muse:appr_net'
+    ])
+    expect(latestDecisions[1]?.options[0]).toMatchObject({
+      id: 'allow_always:destination_domain',
+      label: 'Always allow GitHub',
+      scope: 'destination_domain'
+    })
+    expect(snapshots.mock.lastCall?.[0].decisions?.map((d: { id: string }) => d.id)).toEqual(
+      latestDecisions.map((d) => d.id)
+    )
+    expect(snapshots.mock.lastCall?.[0].approvals['acc_muse']?.[0]?.decisionOptionDetails).toEqual(
+      museApproval.decisionOptionDetails
+    )
+
+    vi.spyOn(adapter, 'decideApproval').mockResolvedValue(undefined)
+    vi.spyOn(adapter, 'listApprovals').mockResolvedValue([])
+
+    const badOption = await onDecideDecisionCommand({
+      decisionId: 'muse-sentinel:acc_muse:appr_net',
+      accountId: 'acc_muse',
+      optionId: 'allow_once'
+    })
+    expect(badOption).toMatchObject({ ok: false, status: 400, code: 'invalid_option' })
+    expect(museDecide).not.toHaveBeenCalled()
+
+    const missing = await onDecideDecisionCommand({
+      decisionId: 'muse-sentinel:acc_muse:missing',
+      accountId: 'acc_muse',
+      optionId: 'deny'
+    })
+    expect(missing).toMatchObject({ ok: false, status: 404, code: 'unknown_decision' })
+
+    const resolved = await onDecideDecisionCommand({
+      decisionId: 'muse-sentinel:acc_muse:appr_net',
+      accountId: 'acc_muse',
+      approvalId: 'appr_net',
+      platformId: 'meta-muse',
+      optionId: 'allow_always:destination_domain',
+      clientRequestId: 'ios_decide_1'
+    })
+    expect(resolved).toEqual({
+      ok: true,
+      decisionId: 'muse-sentinel:acc_muse:appr_net',
+      optionId: 'allow_always:destination_domain',
+      status: 'resolved'
+    })
+    expect(museDecide).toHaveBeenCalledWith('acc_muse', 'appr_net', 'allow_always', { scope: 'destination_domain' })
+    await vi.advanceTimersByTimeAsync(750)
+    expect(snapshots.mock.lastCall?.[0].decisions?.map((d: { id: string }) => d.id)).toEqual([
+      `hermes:${accountId}:${approval.id}`
+    ])
+  })
+
+  it('updates synced decisions when botId or expiresAt changes without changing title or status', async () => {
+    onAdapterEvent({ type: 'approvals', accountId, pending: [approval] })
+    await vi.advanceTimersByTimeAsync(750)
+    const initial = snapshots.mock.lastCall?.[0].decisions?.find((d: { id: string }) => d.id === `hermes:${accountId}:${approval.id}`)
+    expect(initial?.botId).toBeUndefined()
+    expect(initial?.expiresAt).toBeUndefined()
+
+    useBotStore.setState({
+      bots: [
+        {
+          id: 'bot_bound', name: 'Bound Hermes', emoji: '', description: '', platformId: 'hermes', groupId: 'group',
+          accountIds: [accountId], activeAccountId: accountId, memory: [], notes: '', createdAt: 1, unread: 0
+        }
+      ]
+    })
+    onAdapterEvent({
+      type: 'approvals',
+      accountId,
+      pending: [{ ...approval, raw: { expires_at_ms: 1_900_000_000_000 } }]
+    })
+    await vi.advanceTimersByTimeAsync(750)
+
+    const updated = snapshots.mock.lastCall?.[0].decisions?.find((d: { id: string }) => d.id === `hermes:${accountId}:${approval.id}`)
+    expect(updated?.botId).toBe('bot_bound')
+    expect(updated?.expiresAt).toBe(1_900_000_000_000)
   })
 
   it('resolves Muse workspace image paths into inline data URLs for paired mobile clients', async () => {

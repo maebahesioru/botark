@@ -1,10 +1,10 @@
 /** Only the primary renderer may send this display preference to the main process. */
 export const DISPLAY_LOCALE_CHANNEL = 'display-locale:changed'
 
-export type DisplayLocale = 'en' | 'zh' | 'ja' | 'es' | 'ko'
+export type DisplayLocale = 'en' | 'zh' | 'ja' | 'es' | 'ko' | 'ca'
 
 export function isDisplayLocale(value: unknown): value is DisplayLocale {
-  return value === 'en' || value === 'zh' || value === 'ja' || value === 'es' || value === 'ko'
+  return value === 'en' || value === 'zh' || value === 'ja' || value === 'es' || value === 'ko' || value === 'ca'
 }
 
 /** Map a BCP 47 tag such as `ko-KR` or `KO_kr` to a supported display locale. */

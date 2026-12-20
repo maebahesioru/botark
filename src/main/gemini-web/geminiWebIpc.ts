@@ -35,9 +35,36 @@ import {
   onGeminiWebLoginEvent,
   openGeminiWebLoginWindow
 } from './geminiWebLogin'
-import type { GeminiWebTurnEvent } from './geminiWebProtocol'
+import type { GeminiWebOutgoingAttachment, GeminiWebTurnEvent } from './geminiWebProtocol'
 
 let registered = false
+
+function normalizeSendAttachments(raw: unknown): GeminiWebOutgoingAttachment[] | null {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw) || raw.length > 10_000) return null
+  const out: GeminiWebOutgoingAttachment[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') return null
+    const rec = item as Record<string, unknown>
+    if (
+      typeof rec.name !== 'string' ||
+      typeof rec.mimeType !== 'string' ||
+      typeof rec.size !== 'number' ||
+      !Number.isFinite(rec.size) ||
+      rec.size < 0 ||
+      (rec.dataBase64 !== undefined && typeof rec.dataBase64 !== 'string')
+    ) {
+      return null
+    }
+    out.push({
+      name: rec.name,
+      mimeType: rec.mimeType,
+      size: rec.size,
+      ...(rec.dataBase64 !== undefined ? { dataBase64: rec.dataBase64 } : {})
+    })
+  }
+  return out
+}
 
 function broadcast(event: GeminiWebTurnEvent): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -180,7 +207,11 @@ export function registerGeminiWebIpc(): void {
       return { ok: false, status: 400, message: 'Invalid gemini-web sendMessage request' }
     }
     const req = request as GeminiWebSendRequest
-    if (!req.accountId || !req.conversationId || typeof req.text !== 'string' || !req.text.trim()) {
+    const attachments = normalizeSendAttachments(req.attachments)
+    if (!attachments) {
+      return { ok: false, status: 400, message: 'Invalid gemini-web attachments' }
+    }
+    if (!req.accountId || !req.conversationId || typeof req.text !== 'string' || (!req.text.trim() && attachments.length === 0)) {
       return { ok: false, status: 400, message: 'Invalid gemini-web sendMessage fields' }
     }
     try {
@@ -189,6 +220,7 @@ export function registerGeminiWebIpc(): void {
         conversationId: req.conversationId,
         sessionId: req.sessionId,
         text: req.text,
+        attachments,
         clientMessageId: req.clientMessageId,
         gemId: req.gemId,
         onEvent: broadcast
@@ -197,7 +229,8 @@ export function registerGeminiWebIpc(): void {
     } catch (error) {
       const status = error instanceof GeminiWebRpcError ? error.status : 500
       const message = error instanceof Error ? error.message : String(error)
-      return { ok: false, status, message }
+      const code = error instanceof GeminiWebRpcError ? error.code : undefined
+      return { ok: false, status, message, ...(code ? { code } : {}) }
     }
   })
 

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { CueMediaPayload, CueToolCallPayload } from '@shared/ipc'
 
 export const CUE_CLIENT_VERSION =
-  (typeof process !== 'undefined' && process.env?.BOTARK_CUE_CLIENT_VERSION?.trim()) || '1.0.6'
+  (typeof process !== 'undefined' && process.env?.BOTARK_CUE_CLIENT_VERSION?.trim()) || '1.2.8'
 
 export type CueToolCall = CueToolCallPayload
 export type CueMediaPart = CueMediaPayload

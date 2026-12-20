@@ -1,4 +1,5 @@
 import { createId } from '@shared/id'
+import { validateGeminiWebAttachments } from '../../main/gemini-web/geminiWebAttachments'
 import type { GeminiWebTurnEvent } from '../../main/gemini-web/geminiWebProtocol'
 import { thoughtTools } from '../gemini/adapter'
 import { getBotHubBridge } from '../meta-muse/electronBridge'
@@ -204,14 +205,25 @@ export class GeminiWebAdapter implements PlatformAdapter {
     turn.onAccepted?.()
   }
 
-  private sendError(status: number, message: string, accepted: boolean): AdapterError {
+  private sendError(status: number, message: string, accepted: boolean, code?: string): AdapterError {
     if (accepted) {
       const err = new AdapterError('no-reply', message)
       if (status === 499) err.name = 'AbortError'
       return err
     }
-    const code = status === 401 || status === 403 ? 'not-connected' : status === 504 ? 'timeout' : 'network'
-    const err = new AdapterError(code, message)
+    const unsupportedCode = code === 'UNSUPPORTED_TYPE' ||
+      code === 'TOO_LARGE' ||
+      code === 'TOO_MANY_ATTACHMENTS' ||
+      code === 'EMPTY_ATTACHMENT' ||
+      code === 'MISSING_DATA'
+    const resolved = status === 401 || status === 403
+      ? 'not-connected'
+      : status === 504
+        ? 'timeout'
+        : unsupportedCode
+          ? 'unsupported'
+          : 'network'
+    const err = new AdapterError(resolved, message)
     if (status === 499) err.name = 'AbortError'
     return err
   }
@@ -329,7 +341,10 @@ export class GeminiWebAdapter implements PlatformAdapter {
       throw aborted
     }
     if (message.attachments?.length) {
-      throw new AdapterError('unsupported', 'Gemini 网页版暂不支持直接发送附件；可在内置网页会话中上传，历史图片与文件会自动同步')
+      const validation = validateGeminiWebAttachments(message.attachments)
+      if (!validation.ok) {
+        throw new AdapterError('unsupported', validation.failure.message)
+      }
     }
 
     const { accountId, signal } = message
@@ -385,11 +400,21 @@ export class GeminiWebAdapter implements PlatformAdapter {
           conversationId: message.conversationId,
           sessionId: message.sessionId,
           text: message.text,
+          ...(message.attachments?.length
+            ? {
+                attachments: message.attachments.map((attachment) => ({
+                  name: attachment.name,
+                  mimeType: attachment.mimeType,
+                  size: attachment.size,
+                  ...(attachment.dataBase64 !== undefined ? { dataBase64: attachment.dataBase64 } : {})
+                }))
+              }
+            : {}),
           clientMessageId: id
         }),
         interrupted
       ])
-      if (!response.ok) throw this.sendError(response.status, response.message, turn.acceptedAt !== undefined)
+      if (!response.ok) throw this.sendError(response.status, response.message, turn.acceptedAt !== undefined, response.code)
       if (response.messageId !== id) throw new AdapterError('network', 'Gemini Web acknowledged a different message')
       if (signal?.aborted) {
         const aborted = new AdapterError(turn.acceptedAt !== undefined ? 'no-reply' : 'network', 'Aborted')

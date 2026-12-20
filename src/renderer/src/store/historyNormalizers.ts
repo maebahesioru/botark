@@ -203,11 +203,21 @@ export function orcaHistory(
   })
 }
 
-function matchesHydratedOrcaMessage(prev: ChatMessage, item: ChatMessage, sessionId?: string): boolean {
+function matchesHydratedOrcaMessage(
+  prev: ChatMessage,
+  item: ChatMessage,
+  sessionId: string | undefined,
+  hashes: Array<string | undefined> | undefined,
+  hydIdx: number
+): boolean {
   if (prev.role !== item.role || prev.text !== item.text) return false
   if (prev.id.startsWith('orca_h_')) {
     if (!sessionId) return prev.id === item.id
-    const hash = orcaHistoryHash(sessionId, item.role === 'user' ? 'user' : 'assistant', item.text)
+    let hash = hashes![hydIdx]
+    if (hash === undefined) {
+      hash = orcaHistoryHash(sessionId, item.role === 'user' ? 'user' : 'assistant', item.text)
+      hashes![hydIdx] = hash
+    }
     return prev.id.startsWith(`orca_h_${hash}_`)
   }
   return prev.id === item.id
@@ -234,17 +244,32 @@ export function reconcileOrcaHistory(
 ): ChatMessage[] {
   if (hydrated.length === 0) return hydrated
   const prev = existing.filter((m) => m.accountId === accountId && m.id.startsWith('orca_'))
+  const hashes = sessionId ? new Array<string | undefined>(hydrated.length) : undefined
+
   let overlap = 0
   const maxOverlap = Math.min(hydrated.length, prev.length)
-  for (let k = 1; k <= maxOverlap; k++) {
-    let matches = true
-    for (let i = 0; i < k; i++) {
-      if (!matchesHydratedOrcaMessage(prev[prev.length - k + i]!, hydrated[i]!, sessionId)) {
-        matches = false
+  if (maxOverlap > 0) {
+    const first = hydrated[0]!
+    // Ascending j tests the largest suffix overlap first, so the common
+    // append-only window aligns and finishes in a single linear pass instead
+    // of re-scanning prefixes for every k = 1..maxOverlap.
+    for (let j = prev.length - maxOverlap; j < prev.length; j++) {
+      const candidate = prev[j]!
+      if (candidate.role !== first.role || candidate.text !== first.text) continue
+      if (!matchesHydratedOrcaMessage(candidate, first, sessionId, hashes, 0)) continue
+      const k = prev.length - j
+      let matched = true
+      for (let i = 1; i < k; i++) {
+        if (!matchesHydratedOrcaMessage(prev[j + i]!, hydrated[i]!, sessionId, hashes, i)) {
+          matched = false
+          break
+        }
+      }
+      if (matched) {
+        overlap = k
         break
       }
     }
-    if (matches) overlap = k
   }
 
   const nextOccurrence = new Map<string, number>()
@@ -272,7 +297,11 @@ export function reconcileOrcaHistory(
     }
     let id = item.id
     if (sessionId && item.id.startsWith('orca_h_')) {
-      const hash = orcaHistoryHash(sessionId, item.role === 'user' ? 'user' : 'assistant', item.text)
+      let hash = hashes![idx]
+      if (hash === undefined) {
+        hash = orcaHistoryHash(sessionId, item.role === 'user' ? 'user' : 'assistant', item.text)
+        hashes![idx] = hash
+      }
       id = `orca_h_${hash}_${occurrenceFor(hash)}`
     }
     const createdAt = Math.max(item.createdAt, (prevCreatedAt ?? 0) + 1)
@@ -570,29 +599,39 @@ export function mergeHydratedMessages(
   // Message identity distinguishes updated turns from the request's original snapshot.
   const baseline = beforeRequest && new Set(beforeRequest)
   const liveIds = new Set<string>()
-  const normalizedExisting = existing
-    .filter((m) => m.accountId === accountId && (!agentId || !m.agentId || m.agentId === agentId))
-    .map((m) => {
-      const normalized = m.id.startsWith('dot_dot_') ? { ...m, id: m.id.replace(/^dot_dot_/, 'dot_') } : m
-      if (baseline && !baseline.has(m)) liveIds.add(normalized.id)
-      return normalized
-    })
-  const hydratedById = new Map(hydrated.map((m) => [m.id, m]))
-  const existingById = new Map(normalizedExisting.map((m) => [m.id, m]))
-  const fallbackRows = new Map<string, ChatMessage[]>()
-  const fallbackKey = (message: ChatMessage) => `${message.role}:${message.text.trim()}`
+  const normalizedExisting: ChatMessage[] = []
+  const existingById = new Map<string, ChatMessage>()
+  for (const m of existing) {
+    if (m.accountId !== accountId || (agentId && m.agentId && m.agentId !== agentId)) continue
+    const normalized = m.id.startsWith('dot_dot_') ? { ...m, id: m.id.replace(/^dot_dot_/, 'dot_') } : m
+    if (baseline && !baseline.has(m)) liveIds.add(normalized.id)
+    normalizedExisting.push(normalized)
+    existingById.set(normalized.id, normalized)
+  }
+  const hydratedById = new Map<string, ChatMessage>()
+  for (const m of hydrated) hydratedById.set(m.id, m)
+  const fallbackRows = new Map<string, Map<string, ChatMessage[]>>()
+  const findFallbackRows = (message: ChatMessage): ChatMessage[] | undefined =>
+    fallbackRows.get(message.role)?.get(message.text.trim())
   let earliestHydratedTs = Infinity
   let latestHydratedTs = -Infinity
   for (const message of hydratedById.values()) {
     earliestHydratedTs = Math.min(earliestHydratedTs, message.createdAt)
     latestHydratedTs = Math.max(latestHydratedTs, message.createdAt)
     if (!message.text || existingById.has(message.id)) continue
-    const key = fallbackKey(message)
-    const matches = fallbackRows.get(key)
+    const trimmed = message.text.trim()
+    let byText = fallbackRows.get(message.role)
+    if (!byText) {
+      byText = new Map()
+      fallbackRows.set(message.role, byText)
+    }
+    const matches = byText.get(trimmed)
     if (matches) matches.push(message)
-    else fallbackRows.set(key, [message])
+    else byText.set(trimmed, [message])
   }
   const keptLocal: ChatMessage[] = []
+  let keptLocalOrdered = true
+  let prevKeptTs = -Infinity
   const localByHistoryId = new Map<string, ChatMessage>()
   for (const localMsg of normalizedExisting) {
     if (hydratedById.has(localMsg.id)) continue
@@ -601,7 +640,7 @@ export function mergeHydratedMessages(
       localMsg.text && localMsg.delivery !== 'failed' &&
       (live || (localMsg.role === 'user' && (localMsg.id.startsWith('msg_') || localMsg.id.startsWith('opt_'))))
     ) {
-      const candidates = fallbackRows.get(fallbackKey(localMsg))
+      const candidates = findFallbackRows(localMsg)
       const match = candidates?.find((remote) => !localByHistoryId.has(remote.id) &&
         Math.abs(remote.createdAt - localMsg.createdAt) < 120_000)
       if (match) {
@@ -614,18 +653,25 @@ export function mergeHydratedMessages(
       localMsg.delivery === 'sending' ||
       localMsg.delivery === 'accepted' ||
       localMsg.delivery === 'failed' ||
+      localMsg.delivery === 'superseded' ||
       (localMsg.id.startsWith('orca_') && localMsg.createdAt < earliestHydratedTs) ||
       localMsg.createdAt < earliestHydratedTs - 1000 ||
       localMsg.createdAt > latestHydratedTs + 1000
     ) {
+      if (localMsg.createdAt < prevKeptTs) keptLocalOrdered = false
+      prevKeptTs = localMsg.createdAt
       keptLocal.push(localMsg)
     }
   }
 
   const hydratedMediaById = options?.turnMediaDedup ? new Map<string, ChatMediaPart[]>() : undefined
+  let hydratedOrdered = true
+  let prevMergedTs = -Infinity
   const mergedHydrated = Array.from(hydratedById.values(), (remote) => {
     const local = existingById.get(remote.id) ?? localByHistoryId.get(remote.id)
     if (!local) {
+      if (remote.createdAt < prevMergedTs) hydratedOrdered = false
+      prevMergedTs = remote.createdAt
       if (remote.media?.length) hydratedMediaById?.set(remote.id, remote.media)
       return remote
     }
@@ -633,13 +679,16 @@ export function mergeHydratedMessages(
     const delivering = local.delivery === 'sending' || local.delivery === 'accepted' ||
       local.error === SEND_STILL_PENDING_TEXT
     const id = delivering || live ? local.id : remote.id
+    const createdAt = live ? local.createdAt : remote.createdAt
+    if (createdAt < prevMergedTs) hydratedOrdered = false
+    prevMergedTs = createdAt
     if (remote.media?.length) hydratedMediaById?.set(id, remote.media)
     return {
       ...local,
       ...remote,
       id,
       text: live && local.text && !isOmittedPlaceholderText(local.text) ? local.text : remote.text,
-      createdAt: live ? local.createdAt : remote.createdAt,
+      createdAt,
       widgets: live ? local.widgets ?? remote.widgets : remote.widgets ?? local.widgets,
       richWidgets: live ? local.richWidgets ?? remote.richWidgets : remote.richWidgets ?? local.richWidgets,
       tools: live ? local.tools ?? remote.tools : remote.tools ?? local.tools,
@@ -648,8 +697,20 @@ export function mergeHydratedMessages(
     }
   })
 
-  const combined = [...keptLocal, ...mergedHydrated]
-  combined.sort((a, b) => a.createdAt - b.createdAt)
+  let combined: ChatMessage[]
+  if (keptLocal.length === 0) {
+    if (!hydratedOrdered) mergedHydrated.sort((a, b) => a.createdAt - b.createdAt)
+    combined = mergedHydrated
+  } else if (
+    keptLocalOrdered &&
+    hydratedOrdered &&
+    (mergedHydrated.length === 0 || keptLocal[keptLocal.length - 1]!.createdAt <= mergedHydrated[0]!.createdAt)
+  ) {
+    combined = [...keptLocal, ...mergedHydrated]
+  } else {
+    combined = [...keptLocal, ...mergedHydrated]
+    combined.sort((a, b) => a.createdAt - b.createdAt)
+  }
   const seen = new Set<string>()
   const deduped = combined.filter((m) => {
     if (seen.has(m.id)) return false
