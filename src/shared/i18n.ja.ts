@@ -176,6 +176,7 @@ export const JA: Record<string, string> = {
   "Allowed Grok Bot agents": "許可された Grok Bot エージェント",
   "Already imported, skipped": "インポート済みのためスキップ",
   "Always allow": "常に許可",
+  "Always allow (don't ask again)": "常に許可（今後確認しない）",
   "Always allow all connector actions": "コネクタのすべての操作を常に許可",
   "Always allow all {service} actions": "{service} のすべての操作を常に許可",
   "Always allow for this item": "この項目を常に許可",

@@ -176,6 +176,7 @@ export const ES: Record<string, string> = {
   "Allowed Grok Bot agents": "Agentes permitidos de Grok Bot",
   "Already imported, skipped": "Ya importado, omitido",
   "Always allow": "Permitir siempre",
+  "Always allow (don't ask again)": "Permitir siempre (no volver a preguntar)",
   "Always allow all connector actions": "Permitir siempre todas las acciones de conectores",
   "Always allow all {service} actions": "Permitir siempre todas las acciones de {service}",
   "Always allow for this item": "Permitir siempre para este elemento",

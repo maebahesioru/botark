@@ -1,6 +1,6 @@
 import { nativeDisplayCopy } from '../nativeDisplayCopy'
 import { createServer, type Server as HttpServer } from 'node:http'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { constants, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -22,6 +22,7 @@ import {
   type McpServerConfigInput,
   type McpServerSource,
   type McpTransportType,
+  type WorkspaceApprovalView,
   type WorkspaceOptimizeReport,
   type WorkspaceRequest,
   type WorkspaceServerView,
@@ -31,6 +32,7 @@ import {
 import { createMutex } from '@shared/proxyPool'
 import * as hermesStore from '../hermes/hermesStore'
 import { proxyFetch } from '../proxyTransport'
+import { writeJsonAtomic } from '../jsonFile'
 import {
   allocateToolPrefix,
   findClaudeProjectEntries,
@@ -284,6 +286,7 @@ function view(
     persistedCount,
     servers: entries.map(toServerView),
     tools,
+    rememberedApprovals: rememberedApprovalsForScope(scopeId),
     ...(extras?.detectedConfigs !== undefined ? { detectedConfigs: extras.detectedConfigs } : {}),
     ...(extras?.lastReport !== undefined || binding?.lastReport !== undefined
       ? { lastReport: extras?.lastReport ?? binding?.lastReport }
@@ -343,39 +346,296 @@ async function markStartedServersAutoStart(
 const TOOL_APPROVALS_FILE = 'mcp-tool-approvals.json'
 let toolApprovalsCache: Set<string> | null = null
 
+type ApprovalKind = 'start' | 'mcp' | 'file'
+type ApprovalDecision = 'once' | 'always' | 'already'
+
+interface ParsedApprovalKey {
+  kind: ApprovalKind
+  scopeId: string
+  ownerScope?: McpConfigScope
+  serverName?: string
+  tool?: string
+  recipient?: string
+  path?: string
+}
+
+function encodeApprovalPart(value: string): string {
+  return encodeURIComponent(value)
+}
+
+function canonicalApprovalValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalApprovalValue)
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([, item]) => item !== undefined)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, item]) => [key, canonicalApprovalValue(item)])
+    )
+  }
+  return value
+}
+
+function approvalHash(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(canonicalApprovalValue(value))).digest('hex')
+}
+
+function canonicalServerConfig(ext: External, cwd?: string): Record<string, unknown> {
+  const config = ext.config
+  let url = config.url
+  if (url) {
+    try {
+      url = new URL(url).href
+    } catch {
+      /* keep the raw value if the URL is malformed */
+    }
+  }
+  return {
+    transport: config.transport,
+    command: config.command,
+    args: config.args ?? [],
+    cwd: cwd ?? config.cwd ?? null,
+    url: url ?? null,
+    env: config.env ?? {},
+    headers: config.headers ?? {}
+  }
+}
+
+function parseApprovalKey(key: string): ParsedApprovalKey | undefined {
+  const parts = key.split(':')
+  if (parts[1] !== 'v2') return undefined
+  try {
+    if (parts[0] === 'start' && parts.length === 6) {
+      const ownerScope = decodeURIComponent(parts[2]!)
+      if (ownerScope !== 'global' && ownerScope !== 'scope') return undefined
+      return {
+        kind: 'start',
+        ownerScope,
+        serverName: decodeURIComponent(parts[3]!),
+        scopeId: decodeURIComponent(parts[4]!)
+      }
+    }
+    if (parts[0] === 'mcp' && parts.length === 8) {
+      const ownerScope = decodeURIComponent(parts[2]!)
+      if (ownerScope !== 'global' && ownerScope !== 'scope') return undefined
+      return {
+        kind: 'mcp',
+        ownerScope,
+        serverName: decodeURIComponent(parts[3]!),
+        scopeId: decodeURIComponent(parts[4]!),
+        tool: decodeURIComponent(parts[5]!),
+        recipient: decodeURIComponent(parts[6]!)
+      }
+    }
+    if (parts[0] === 'file' && parts.length === 6) {
+      return {
+        kind: 'file',
+        scopeId: decodeURIComponent(parts[2]!),
+        tool: decodeURIComponent(parts[3]!),
+        path: decodeURIComponent(parts[4]!)
+      }
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
+function startApprovalKey(
+  scopeId: string,
+  ownerScope: McpConfigScope,
+  name: string,
+  ext: External,
+  cwd?: string
+): string {
+  const digest = approvalHash({
+    version: 2,
+    kind: 'start',
+    scopeId,
+    ownerScope,
+    serverName: name,
+    server: canonicalServerConfig(ext, cwd)
+  })
+  return [
+    'start',
+    'v2',
+    encodeApprovalPart(ownerScope),
+    encodeApprovalPart(name),
+    encodeApprovalPart(scopeId),
+    digest
+  ].join(':')
+}
+
+function toolApprovalKey(
+  scopeId: string,
+  entry: EffectiveEntry,
+  tool: string,
+  remoteName: string,
+  recipient: string,
+  args: Record<string, unknown>,
+  cwd?: string
+): string {
+  const digest = approvalHash({
+    version: 2,
+    kind: 'mcp-tool',
+    scopeId,
+    ownerScope: entry.ownerScope,
+    serverName: entry.name,
+    server: canonicalServerConfig(entry.ext, cwd),
+    tool,
+    remoteName,
+    recipient,
+    args
+  })
+  return [
+    'mcp',
+    'v2',
+    encodeApprovalPart(entry.ownerScope),
+    encodeApprovalPart(entry.name),
+    encodeApprovalPart(scopeId),
+    encodeApprovalPart(tool),
+    encodeApprovalPart(recipient),
+    digest
+  ].join(':')
+}
+
+async function fileApprovalKey(
+  scopeId: string,
+  root: string,
+  tool: string,
+  args: Record<string, unknown>
+): Promise<string | undefined> {
+  if (tool !== 'read' && tool !== 'list' && tool !== 'search') return undefined
+  const rawPath = typeof args['path'] === 'string' ? args['path'] : ''
+  const lexical = resolve(root, rawPath)
+  if (!withinRoot(root, lexical)) return undefined
+  let canonical: string
+  try {
+    canonical = await realpath(lexical)
+  } catch {
+    return undefined
+  }
+  if (!withinRoot(root, canonical)) return undefined
+  const query = tool === 'search' && typeof args['query'] === 'string' ? args['query'] : undefined
+  const digest = approvalHash({
+    version: 2,
+    kind: 'file',
+    scopeId,
+    root,
+    tool,
+    path: canonical,
+    ...(query !== undefined ? { query } : {})
+  })
+  const rel = relative(root, canonical) || '.'
+  const display = query !== undefined ? `${rel}?q=${query}` : rel
+  return ['file', 'v2', encodeApprovalPart(scopeId), encodeApprovalPart(tool), encodeApprovalPart(display), digest].join(':')
+}
+
 function toolApprovalsPath(): string {
   return join(dirname(getMcpRegistryPath()), TOOL_APPROVALS_FILE)
 }
 
 function loadToolApprovals(): Set<string> {
   if (toolApprovalsCache) return toolApprovalsCache
+  const set = new Set<string>()
   try {
     const raw: unknown = JSON.parse(readFileSync(toolApprovalsPath(), 'utf8'))
-    toolApprovalsCache = new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [])
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (typeof item === 'string' && parseApprovalKey(item)) set.add(item)
+      }
+    }
   } catch {
-    toolApprovalsCache = new Set()
+    /* missing or invalid store starts empty */
   }
-  return toolApprovalsCache
+  toolApprovalsCache = set
+  return set
 }
 
-function rememberToolApproval(key: string): void {
-  const set = loadToolApprovals()
-  if (set.has(key)) return
-  set.add(key)
+function persistToolApprovals(set: Set<string>): void {
   try {
-    writeFileSync(toolApprovalsPath(), `${JSON.stringify([...set], null, 2)}\n`, { mode: 0o600 })
+    writeJsonAtomic(toolApprovalsPath(), [...set], 0o600)
   } catch {
     /* best effort */
   }
 }
 
-async function approve(win: BrowserWindow, message: string, detail: string, rememberKey?: string) {
-  if (rememberKey && loadToolApprovals().has(rememberKey)) return
+function rememberToolApprovals(keys: readonly string[]): void {
+  const set = loadToolApprovals()
+  let changed = false
+  for (const key of keys) {
+    if (!set.has(key)) {
+      set.add(key)
+      changed = true
+    }
+  }
+  if (changed) persistToolApprovals(set)
+}
+
+function removeToolApprovals(
+  predicate: (key: string, info: ParsedApprovalKey) => boolean
+): void {
+  const set = loadToolApprovals()
+  let changed = false
+  for (const key of [...set]) {
+    const info = parseApprovalKey(key)
+    if (info && predicate(key, info)) {
+      set.delete(key)
+      changed = true
+    }
+  }
+  if (changed) persistToolApprovals(set)
+}
+
+function invalidateServerApprovals(ownerScope: McpConfigScope, name: string): void {
+  removeToolApprovals(
+    (_key, info) =>
+      (info.kind === 'start' || info.kind === 'mcp') &&
+      info.ownerScope === ownerScope &&
+      info.serverName === name
+  )
+}
+
+function invalidateScopeApprovals(scopeId: string): void {
+  removeToolApprovals((_key, info) => info.scopeId === scopeId)
+}
+
+function clearAllApprovals(): void {
+  const set = loadToolApprovals()
+  if (!set.size) return
+  set.clear()
+  persistToolApprovals(set)
+}
+
+function rememberedApprovalsForScope(scopeId: string): WorkspaceApprovalView[] {
+  const views: WorkspaceApprovalView[] = []
+  for (const key of loadToolApprovals()) {
+    const info = parseApprovalKey(key)
+    if (!info || info.scopeId !== scopeId) continue
+    const entry: WorkspaceApprovalView = { id: key, kind: info.kind }
+    if (info.ownerScope) entry.ownerScope = info.ownerScope
+    if (info.serverName) entry.serverName = info.serverName
+    if (info.tool) entry.tool = info.tool
+    if (info.recipient) entry.recipient = info.recipient
+    if (info.path) entry.path = info.path
+    views.push(entry)
+  }
+  return views
+}
+
+async function approve(
+  win: BrowserWindow,
+  message: string,
+  detail: string,
+  rememberKeys?: readonly string[]
+): Promise<ApprovalDecision> {
+  const keys = rememberKeys ? Array.from(new Set(rememberKeys)) : []
+  if (keys.length && keys.every((key) => loadToolApprovals().has(key))) return 'already'
   const buttons = [nativeDisplayCopy("取消", "Cancel"), nativeDisplayCopy("允许一次", "Allow once")]
-  if (rememberKey) buttons.push(nativeDisplayCopy("总是允许（不再询问）", "Always allow (don't ask again)"))
+  if (keys.length) buttons.push(nativeDisplayCopy("总是允许（不再询问）", "Always allow (don't ask again)"))
   const choice = await dialog.showMessageBox(win, { type: 'question', message, detail, buttons, defaultId: 0, cancelId: 0, noLink: true })
-  if (choice.response === 1) return
-  if (choice.response === 2 && rememberKey) { rememberToolApproval(rememberKey); return }
+  if (choice.response === 1) return 'once'
+  if (choice.response === 2 && keys.length) return 'always'
   throw new Error(MCP_USER_CANCELED_MESSAGE)
 }
 
@@ -436,13 +696,15 @@ async function invoke(
   if (fileTools.some((fileTool) => fileTool.name === tool)) {
     if (!binding?.root) throw new Error('请选择工作区')
     const boundRoot = binding.root
-    await approve(
+    const rememberKey = await fileApprovalKey(scopeId, boundRoot, tool, args)
+    const decision = await approve(
       win,
       nativeDisplayCopy('{0} 请求使用 {1}', '{0} is requesting permission to use {1}', [recipient, tool]),
       nativeDisplayCopy('目录：{0}\n参数：{1}', 'Directory: {0}\nArguments: {1}', [boundRoot, JSON.stringify(args, null, 2)]),
-      `${scopeId}|file:${tool}`
+      rememberKey ? [rememberKey] : undefined
     )
     assertScope()
+    if (decision === 'always' && rememberKey) rememberToolApprovals([rememberKey])
     return workspaceFile(boundRoot, tool, args, assertScope)
   }
 
@@ -451,8 +713,17 @@ async function invoke(
   const { entry, remoteName } = target
   const clientAtStart = entry.ext.client
   if (!clientAtStart) throw new Error('MCP 服务已停止')
+  const approvalKey = toolApprovalKey(
+    scopeId,
+    entry,
+    tool,
+    remoteName,
+    recipient,
+    args,
+    entry.ext.launchDirectory ?? entry.ext.config.cwd
+  )
 
-  await approve(
+  const decision = await approve(
     win,
     nativeDisplayCopy('{0} 请求使用 {1}', '{0} is requesting permission to use {1}', [recipient, tool]),
     [
@@ -460,13 +731,14 @@ async function invoke(
       ...(entry.ext.launchDirectory ? [nativeDisplayCopy('目录：{0}', 'Directory: {0}', [entry.ext.launchDirectory])] : []),
       nativeDisplayCopy('参数：{0}', 'Arguments: {0}', [JSON.stringify(args, null, 2)])
     ].join('\n'),
-    `${scopeId}|mcp:${entry.name}`
+    [approvalKey]
   )
   assertScope()
   const latest = advertisedTools(effectiveEntries(scopeId, binding)).get(tool)
   if (latest?.entry.ext !== entry.ext || latest.remoteName !== remoteName || entry.ext.client !== clientAtStart) {
     throw new Error('MCP 服务已停止或配置已变更')
   }
+  if (decision === 'always') rememberToolApprovals([approvalKey])
 
   return await clientAtStart.callTool({ name: remoteName, arguments: args }) as CallToolResult
 }
@@ -603,7 +875,7 @@ async function startExternal(
   name: string,
   ext: External,
   win: BrowserWindow,
-  approval?: () => Promise<void>
+  approval?: () => Promise<ApprovalDecision>
 ): Promise<void> {
   const binding = scopes.get(scopeId)
   const scopeRevision = binding?.revision
@@ -626,6 +898,7 @@ async function startExternal(
   const gen = ++ext.generation
   const ac = new AbortController()
   const cwd = launchDirectory(ownerScope, ext, binding)
+  const startKey = startApprovalKey(scopeId, ownerScope, name, ext, cwd)
   inFlightConnects.set(ext, ac)
   const assertStarting = () => {
     ac.signal.throwIfAborted()
@@ -638,8 +911,16 @@ async function startExternal(
     if (ext.replacement) await ext.replacement
     if (ext.closing) await ext.closing
     assertStarting()
-    await (approval ? approval() : approve(win, nativeDisplayCopy('启动 MCP 服务 {0}', 'Start MCP server {0}', [name]), describeServerTarget(ext.config, cwd), `start:${scopeId}`))
+    const decision = approval
+      ? await approval()
+      : await approve(
+          win,
+          nativeDisplayCopy('启动 MCP 服务 {0}', 'Start MCP server {0}', [name]),
+          describeServerTarget(ext.config, cwd),
+          [startKey]
+        )
     assertStarting()
+    if (decision === 'always') rememberToolApprovals([startKey])
 
     const timeoutTimer = setTimeout(() => {
       ac.abort(new Error(`MCP 连接超时（${CONNECT_TIMEOUT_MS / 1000}s）`))
@@ -1284,6 +1565,7 @@ async function bindDirectory(
     assertCurrent()
     const changing = binding.root !== realRoot
     const rootChanged = Boolean(binding.root && changing)
+    if (changing) invalidateScopeApprovals(scopeId)
     const restarting = changing ? scopedRestarts(binding) : []
     const stopped = changing ? disposeBinding(binding) : Promise.resolve()
     binding.root = realRoot
@@ -1330,10 +1612,13 @@ async function batchStartServers(
   const detail = candidates
     .map((c) => nativeDisplayCopy('• {0}：{1}', '• {0}: {1}', [c.name, describeServerTarget(c.ext.config, launchDirectory(c.ownerScope, c.ext, binding))]))
     .join('\n')
-  let approval: Promise<void> | undefined
+  const approvalKeys = candidates.map((c) =>
+    startApprovalKey(scopeId, c.ownerScope, c.name, c.ext, launchDirectory(c.ownerScope, c.ext, binding))
+  )
+  let approval: Promise<ApprovalDecision> | undefined
   // Queue the shared dialog after every startup has registered its own controller.
-  const confirm = () => approval ??= Promise.resolve().then(() =>
-    approve(win, nativeDisplayCopy('启动 {0} 个 MCP 服务', 'Start MCP servers ({0})', [candidates.length]), detail, `start:${scopeId}`))
+  const confirm = (): Promise<ApprovalDecision> => approval ??= Promise.resolve().then(() =>
+    approve(win, nativeDisplayCopy('启动 {0} 个 MCP 服务', 'Start MCP servers ({0})', [candidates.length]), detail, approvalKeys))
 
   const results = await Promise.allSettled(
     candidates.map(async (c) => {
@@ -1393,6 +1678,7 @@ async function importServers(
       targetScope: ownerScope, scopeId,
       servers: parsed.map((server) => ({ server, source: 'import' }))
     })
+    for (const server of parsed) invalidateServerApprovals(ownerScope, server.name)
     assertCurrent()
     const map = ownerScope === 'global' ? globalServers : getOrCreateBinding(scopeId).servers
     return parsed.map((server) => {
@@ -1425,6 +1711,7 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
       const cleanup = await withStateLock(async () => {
         persistedCount = await removePersistedScope(scopeId)
         disposedScopes.add(scopeId)
+        invalidateScopeApprovals(scopeId)
         const binding = scopes.get(scopeId)
         scopes.delete(scopeId)
         return { stopped: binding ? disposeBinding(binding) : undefined }
@@ -1440,6 +1727,11 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
     const assertCurrent = captureScope(scopeId)
     if (request.op === 'run') {
       return toolResultText(await invoke(win, scopeId, request.tool, request.args, request.recipient))
+    }
+    if (request.op === 'clearApprovals') {
+      if (request.all) clearAllApprovals()
+      else invalidateScopeApprovals(scopeId)
+      return view(scopeId, scopes.get(scopeId))
     }
 
     switch (request.op) {
@@ -1480,6 +1772,7 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
             assertCurrent()
             await saveScopeDirectory({ scopeId, directory: undefined })
             assertCurrent()
+            invalidateScopeApprovals(scopeId)
             const restarting = scopedRestarts(binding)
             const stopped = disposeBinding(binding)
             binding.root = undefined
@@ -1600,6 +1893,8 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
             source,
             previousName: request.op === 'update' ? lookupName : undefined
           })
+          invalidateServerApprovals(ownerScope, lookupName)
+          invalidateServerApprovals(ownerScope, merged.name)
           assertCurrent()
           const targetMap = ownerScope === 'global' ? globalServers : getOrCreateBinding(scopeId).servers
           const replacing = new Set([targetMap.get(lookupName), targetMap.get(merged.name)])
@@ -1631,6 +1926,7 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
             scopeId,
             serverName: request.server
           })
+          invalidateServerApprovals(found.ownerScope, request.server)
           assertCurrent()
           found.map.delete(request.server)
           return { closing: stopExternal(found.ext) }
@@ -1754,6 +2050,7 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
             scopeId,
             servers: toSave
           })
+          for (const { server } of toSave) invalidateServerApprovals(ownerScope, server.name)
           assertScannedScope()
           binding = scopes.get(scopeId)
           if (ownerScope === 'scope') binding = getOrCreateBinding(scopeId)
@@ -1834,6 +2131,7 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
 
 export async function stopWorkspaces(): Promise<void> {
   registryGeneration++
+  toolApprovalsCache = null
   const cleanup = [
     ...Array.from(scopes.values(), disposeBinding),
     ...Array.from(globalServers.values(), stopExternal)

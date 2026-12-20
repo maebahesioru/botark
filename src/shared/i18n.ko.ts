@@ -176,6 +176,7 @@ export const KO: Record<string, string> = {
   "Allowed Grok Bot agents": "허용된 Grok Bot 에이전트",
   "Already imported, skipped": "이미 가져옴, 건너뜀",
   "Always allow": "항상 허용",
+  "Always allow (don't ask again)": "항상 허용 (다시 묻지 않음)",
   "Always allow all connector actions": "모든 커넥터 작업 항상 허용",
   "Always allow all {service} actions": "모든 {service} 작업 항상 허용",
   "Always allow for this item": "이 항목 항상 허용",

@@ -22,6 +22,7 @@ import type {
   McpConfigScope,
   McpServerConfigInput,
   McpTransportType,
+  WorkspaceApprovalView,
   WorkspaceRequest,
   WorkspaceServerView,
   WorkspaceView
@@ -444,6 +445,23 @@ function McpScopeSettings({
 
   const servers = view?.servers ?? []
   const runningCount = servers.filter((s) => s.running).length
+  const rememberedApprovals = view?.rememberedApprovals ?? []
+  const describeApproval = (approval: WorkspaceApprovalView): string => {
+    if (approval.kind === 'start') {
+      return L('启动服务 · {0} ({1})', 'Start server · {0} ({1})', [
+        approval.serverName ?? '',
+        approval.ownerScope === 'global' ? L('全局', 'Global') : L('作用域', 'Scoped')
+      ])
+    }
+    if (approval.kind === 'mcp') {
+      return L('调用工具 · {0} → {1}{2}', 'Run tool · {0} → {1}{2}', [
+        approval.serverName ?? '',
+        approval.tool ?? '',
+        approval.recipient ? ` · ${approval.recipient}` : ''
+      ])
+    }
+    return L('访问文件 · {0} {1}', 'File access · {0} {1}', [approval.tool ?? '', approval.path ?? ''])
+  }
   const externalTools = useMemo(
     () => (view?.tools ?? []).filter((t) => t.name.includes('__')),
     [view?.tools]
@@ -613,6 +631,48 @@ function McpScopeSettings({
             {L('一键探测并就绪', 'Detect & Ready')}
           </Button>
         </div>
+      </div>
+
+      {/* Remembered approvals */}
+      <div className="rounded-2xl border border-line bg-surface p-4 shadow-soft">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="text-[13px] font-semibold text-ink">
+              {L('已记住的授权', 'Remembered approvals')}
+            </div>
+            <p className="mt-0.5 text-[12px] text-ink-muted">
+              {L(
+                '仅在完全相同的服务配置、工具与参数、收件人或文件路径下跳过确认。',
+                'Skips confirmation only for the exact server config, tool and arguments, recipient, or file path.'
+              )}
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy || loading || rememberedApprovals.length === 0}
+            onClick={() =>
+              void runManage({ op: 'clearApprovals' }, () =>
+                setHint(L('已清除当前作用域记住的授权', 'Reset remembered approvals for this scope'))
+              )
+            }
+          >
+            {L('重置本作用域授权', 'Reset for this scope')}
+          </Button>
+        </div>
+        {rememberedApprovals.length === 0 ? (
+          <p className="mt-2 text-[12px] text-ink-muted">
+            {L('当前作用域没有记住的授权。', 'No remembered approvals in this scope.')}
+          </p>
+        ) : (
+          <ul className="mt-2 flex flex-col gap-1">
+            {rememberedApprovals.map((approval) => (
+              <li key={approval.id} className="truncate font-mono text-[11.5px] text-ink-secondary" title={describeApproval(approval)}>
+                {describeApproval(approval)}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {/* Server List Card */}

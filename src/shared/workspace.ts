@@ -80,8 +80,21 @@ export interface WorkspaceOptimizeReport {
   summary: string
 }
 
+export type WorkspaceApprovalKind = 'start' | 'mcp' | 'file'
+
+export interface WorkspaceApprovalView {
+  id: string
+  kind: WorkspaceApprovalKind
+  ownerScope?: McpConfigScope
+  serverName?: string
+  tool?: string
+  recipient?: string
+  path?: string
+}
+
 export type WorkspaceRequest =
   | { op: 'status' | 'unbind' | 'dispose' }
+  | { op: 'clearApprovals'; all?: boolean }
   | { op: 'bind'; directory?: string }
   | { op: 'import'; targetScope?: McpConfigScope; autoStart?: boolean }
   | { op: 'upsert' | 'update'; previousName?: string; server: McpServerConfigInput; autoStart?: boolean }
@@ -106,6 +119,7 @@ export interface WorkspaceView {
   persistedCount?: number
   servers: WorkspaceServerView[]
   tools: WorkspaceTool[]
+  rememberedApprovals?: WorkspaceApprovalView[]
   detectedConfigs?: DetectedMcpConfig[]
   lastReport?: WorkspaceOptimizeReport
   canceled?: boolean
