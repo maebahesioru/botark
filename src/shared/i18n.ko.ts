@@ -2639,6 +2639,7 @@ export const KO: Record<string, string> = {
   "Could not start the local OAuth callback listener": "로컬 OAuth 콜백 수신기를 시작하지 못했어요",
   "Could not open the system browser for Today login": "Today 로그인을 위해 시스템 브라우저를 열지 못했어요",
   "Today OAuth token exchange failed ({0})": "Today OAuth 토큰 교환에 실패했어요({0})",
+  "Today API error ({0})": "Today API 오류({0})",
   "Returning to BotArk… you can close this tab.": "BotArk로 돌아가는 중…이 탭은 닫아도 돼요.",
   "Today bridge unavailable (Electron main required)": "Today 브리지를 사용할 수 없어요(Electron 메인 프로세스 필요)",
 }

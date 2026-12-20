@@ -1026,6 +1026,7 @@ export const ZH: Record<string, string> = {
   "Could not start the local OAuth callback listener": "无法启动本地 OAuth 回调监听",
   "Could not open the system browser for Today login": "无法打开系统浏览器进行 Today 登录",
   "Today OAuth token exchange failed ({0})": "Today OAuth 令牌交换失败（{0}）",
+  "Today API error ({0})": "Today API 错误（{0}）",
   "Returning to BotArk… you can close this tab.": "正在返回 BotArk…可以关闭此标签页。",
   "Today bridge unavailable (Electron main required)": "Today 桥接不可用（需要在 Electron 主进程中运行）",
 }

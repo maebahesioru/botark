@@ -2510,6 +2510,7 @@ export const ES: Record<string, string> = {
   "Could not start the local OAuth callback listener": "No se pudo iniciar el receptor local de devoluciones de llamada OAuth",
   "Could not open the system browser for Today login": "No se pudo abrir el navegador del sistema para iniciar sesión en Today",
   "Today OAuth token exchange failed ({0})": "Error en el intercambio de tokens OAuth de Today ({0})",
+  "Today API error ({0})": "Error de la API de Today ({0})",
   "Returning to BotArk… you can close this tab.": "Volviendo a BotArk… puedes cerrar esta pestaña.",
   "Today bridge unavailable (Electron main required)": "Puente de Today no disponible (se requiere el proceso principal de Electron)",
 }

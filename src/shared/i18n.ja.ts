@@ -2637,6 +2637,7 @@ export const JA: Record<string, string> = {
   "Could not start the local OAuth callback listener": "ローカルの OAuth コールバックリスナーを開始できませんでした",
   "Could not open the system browser for Today login": "Today のログイン用にシステムブラウザーを開けませんでした",
   "Today OAuth token exchange failed ({0})": "Today の OAuth トークン交換に失敗しました（{0}）",
+  "Today API error ({0})": "Today API エラー（{0}）",
   "Returning to BotArk… you can close this tab.": "BotArk に戻っています…このタブは閉じてかまいません。",
   "Today bridge unavailable (Electron main required)": "Today ブリッジを利用できません（Electron メインプロセスが必要です）",
 }

@@ -561,7 +561,7 @@ function extractError(raw: string, status: number): string {
     if (typeof obj.error === 'string' && obj.error) return obj.error
     if (obj.error && typeof obj.error === 'object' && obj.error.message) return obj.error.message
   }
-  return raw.trim().slice(0, 300) || `Today API error (${status})`
+  return raw.trim().slice(0, 300) || nativeDisplayCopy('Today API 错误（{0}）', 'Today API error ({0})', [status])
 }
 
 const OAUTH_CLIENT_ID = 'Bh2VwEojzfuJw4kBGuLQf3wxGEoupUnx'
@@ -605,8 +605,9 @@ function xdgMimeDefault(desktopFile: string): void {
  * Google rejects sign-in inside embedded Electron webviews, so we open the
  * authorize URL in the user's real browser, temporarily register a tiny
  * today-connector:// handler that forwards the callback URL to a loopback
- * HTTP listener, exchange the code for tokens, then restore the previous
- * protocol handler (Today desktop's).
+ * HTTP listener, exchange the code for tokens, then clean up the temporary
+ * registration (restoring the previous xdg-mime handler on Linux, and only
+ * unregistering our own temporary default on macOS/Windows).
  */
 export async function todayOpenLogin(accountId: string): Promise<TodayAuthStatus> {
   // A new login replaces any previous listener so the protocol handler cannot be left behind.
@@ -693,7 +694,11 @@ export async function todayOpenLogin(accountId: string): Promise<TodayAuthStatus
         })
         const raw = await res.text()
         if (!res.ok) {
-          finish({ accountId, signedIn: false, detail: `Today OAuth token exchange failed (${res.status})` })
+          finish({
+            accountId,
+            signedIn: false,
+            detail: nativeDisplayCopy('Today OAuth 令牌交换失败（{0}）', 'Today OAuth token exchange failed ({0})', [res.status])
+          })
           return
         }
         const tok = JSON.parse(raw) as { access_token?: string; refresh_token?: string; expires_in?: number }
@@ -773,9 +778,11 @@ export async function todayOpenLogin(accountId: string): Promise<TodayAuthStatus
           xdgMimeDefault(OAUTH_DESKTOP_FILE)
         } else {
           // macOS/Windows: use the OS protocol registration + Electron deep-link events.
-          // electron-builder declares today-connector in packaged builds; during the
-          // login window we make sure this build receives the callback, then remove
-          // our temporary override when the attempt ends.
+          // electron-builder declares today-connector in packaged builds. If this app is
+          // already the default handler we leave it registered; otherwise we register only
+          // for this attempt and remove our own registration on cleanup (Electron refuses
+          // to remove a handler owned by another executable, and exposes no API to read or
+          // restore a previous third-party default).
           const wasDefault = Boolean(app.isDefaultProtocolClient?.(OAUTH_SCHEME))
           const registered = process.defaultApp && process.argv[1]
             ? app.setAsDefaultProtocolClient(OAUTH_SCHEME, process.execPath, [process.argv[1]])

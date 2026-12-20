@@ -2638,6 +2638,7 @@ export const CA: Record<string, string> = {
   "Could not start the local OAuth callback listener": "No s'ha pogut iniciar l'oient local de devolucions de trucada OAuth",
   "Could not open the system browser for Today login": "No s'ha pogut obrir el navegador del sistema per iniciar la sessió a Today",
   "Today OAuth token exchange failed ({0})": "Ha fallat l'intercanvi de testimonis OAuth de Today ({0})",
+  "Today API error ({0})": "Error de l'API de Today ({0})",
   "Returning to BotArk… you can close this tab.": "Tornant a BotArk… pots tancar aquesta pestanya.",
   "Today bridge unavailable (Electron main required)": "Pont de Today no disponible (cal el procés principal d'Electron)",
 }
