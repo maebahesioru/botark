@@ -109,7 +109,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         val deferred = candidates.map { host ->
             async(Dispatchers.IO) {
                 val req = Request.Builder()
-                    .url("http://$host:$port/api/mobile/v1/ping")
+                    .url("${httpScheme(port)}://$host:$port/api/mobile/v1/ping")
                     .get()
                     .build()
                 runCatching {
@@ -125,17 +125,23 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         deferred.awaitAll().firstOrNull { it != null }
     }
 
+    private fun isFunnelPort(port: Int): Boolean = port == 443 || port == 8443 || port == 10000
+
+    internal fun httpScheme(port: Int): String = if (isFunnelPort(port)) "https" else "http"
+
+    internal fun wsScheme(port: Int): String = if (isFunnelPort(port)) "wss" else "ws"
+
     internal fun pairUrl(host: String, port: Int): String =
-        "http://$host:$port/api/mobile/v1/pair?$CAPS_QUERY"
+        "${httpScheme(port)}://$host:$port/api/mobile/v1/pair?$CAPS_QUERY"
 
     internal fun snapshotUrl(desktop: PairedDesktopInfo): String =
-        "http://${desktop.activeHost}:${desktop.port}/api/mobile/v1/snapshot?$CAPS_QUERY"
+        "${httpScheme(desktop.port)}://${desktop.activeHost}:${desktop.port}/api/mobile/v1/snapshot?$CAPS_QUERY"
 
     internal fun webSocketUrl(desktop: PairedDesktopInfo): String =
-        "ws://${desktop.activeHost}:${desktop.port}/api/mobile/v1/ws?token=${desktop.deviceToken}&$CAPS_QUERY"
+        "${wsScheme(desktop.port)}://${desktop.activeHost}:${desktop.port}/api/mobile/v1/ws?token=${desktop.deviceToken}&$CAPS_QUERY"
 
     internal fun createRoomUrl(desktop: PairedDesktopInfo): String =
-        "http://${desktop.activeHost}:${desktop.port}/api/mobile/v1/rooms"
+        "${httpScheme(desktop.port)}://${desktop.activeHost}:${desktop.port}/api/mobile/v1/rooms"
 
     internal fun decisionUrl(desktop: PairedDesktopInfo, decisionId: String): String =
         HttpUrl.Builder()
@@ -332,7 +338,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         body: RequestBody = ByteArray(0).toRequestBody()
     ) = withContext(Dispatchers.IO) {
         val url = HttpUrl.Builder()
-            .scheme("http")
+            .scheme(httpScheme(desktop.port))
             .host(desktop.activeHost)
             .port(desktop.port)
             .addPathSegments("api/mobile/v1")

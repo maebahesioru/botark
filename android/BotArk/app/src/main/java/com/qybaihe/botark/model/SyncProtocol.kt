@@ -42,7 +42,13 @@ enum class PlatformId(
     DS_BOT("ds-bot", "Deepseek Harness", "DSH"),
 
     @SerialName("today")
-    TODAY("today", "Today", "Today");
+    TODAY("today", "Today", "Today"),
+
+    @SerialName("gemini")
+    GEMINI("gemini", "Gemini", "Gemini"),
+
+    @SerialName("gemini-web")
+    GEMINI_WEB("gemini-web", "Gemini Web", "Gemini");
 
     val supportsQuickNewSession: Boolean
         get() = this == META_MUSE || this == GROK || this == HERMES || this == ANTIGRAVITY
@@ -62,6 +68,7 @@ enum class PlatformId(
             ORCA -> "https://orca.dev/docs/bots"
             DS_BOT -> ""
             TODAY -> "https://today.ai"
+            GEMINI, GEMINI_WEB -> "https://gemini.google.com"
         }
 
     val standaloneSubtitle: String
@@ -76,6 +83,8 @@ enum class PlatformId(
             ORCA -> tr("本机 / 配对主机 Orca Bot")
             DS_BOT -> tr("Deepseek Harness")
             TODAY -> "Today"
+            GEMINI -> "Google Gemini"
+            GEMINI_WEB -> "Gemini Web"
         }
 
     val standaloneTag: String

@@ -46,6 +46,7 @@ fun PlatformId.drawableRes(): Int = when (this) {
     PlatformId.ORCA -> R.drawable.ic_platform_muse // replaced by embedded bitmap in PlatformIcon
     PlatformId.DS_BOT -> R.drawable.ic_platform_hermes
     PlatformId.TODAY -> R.drawable.ic_platform_dot
+    PlatformId.GEMINI, PlatformId.GEMINI_WEB -> R.drawable.ic_platform_dot
 }
 
 // Official Orca app icon (stablyai/orca), embedded because this change was
