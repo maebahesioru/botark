@@ -3,7 +3,7 @@ import { usePromptSlashMenu } from './PromptSlashMenu'
 import { WorkspaceTools } from '@/rooms/WorkspaceTools'
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import type { AttachmentMeta } from '@adapters/types'
-import { ArrowUp, CornerDownRight, FileText, Film, Loader2, LogIn, Music, Plus, PlugZap, Square, X } from 'lucide-react'
+import { ArrowUp, CornerDownRight, FileText, Film, Loader2, LogIn, Mic, Music, Plus, PlugZap, Square, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { IconButton } from '@/components/ui/IconButton'
 import { cn } from '@/lib/cn'
@@ -185,6 +185,47 @@ function ConnectionNotice({
 export function Composer({ bot, account, typing = false, onSend, onCancel, onConnect, onMuseLogin, onGrokLogin, onHarkLogin, onDotLogin, onAntigravityLogin, onCueLogin, hideNotice = false, draftKey, draftStore }: ComposerProps) {
   useDesktopLocale()
   const [text, setText] = useState(() => (draftKey ? draftStore?.get(draftKey)?.text : undefined) ?? '')
+
+  const [recording, setRecording] = useState(false)
+  const [transcribing, setTranscribing] = useState(false)
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const chunksRef = useRef<Blob[]>([])
+  const toggleVoice = async (): Promise<void> => {
+    if (recording) {
+      recorderRef.current?.stop()
+      return
+    }
+    if (transcribing) return
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const recorder = new MediaRecorder(stream)
+      recorderRef.current = recorder
+      chunksRef.current = []
+      recorder.ondataavailable = (event) => { if (event.data.size > 0) chunksRef.current.push(event.data) }
+      recorder.onstop = async () => {
+        setRecording(false)
+        stream.getTracks().forEach((track) => track.stop())
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' })
+        chunksRef.current = []
+        if (blob.size < 64) return
+        setTranscribing(true)
+        try {
+          const buf = await blob.arrayBuffer()
+          const res = await window.electron?.voice?.transcribe(new Uint8Array(buf), blob.type)
+          const spoken = res?.ok ? (res.text ?? '').trim() : ''
+          if (spoken) updateText((textRef.current ? textRef.current + ' ' : '') + spoken)
+        } catch {
+          /* ignore transcription failure */
+        } finally {
+          setTranscribing(false)
+        }
+      }
+      recorder.start()
+      setRecording(true)
+    } catch {
+      setRecording(false)
+    }
+  }
   const [attachments, setAttachments] = useState<DraftAttachment[]>(() =>
     (draftKey ? draftStore?.get(draftKey)?.attachments : undefined)?.filter((entry) => entry.status !== 'reading') ?? []
   )
@@ -451,6 +492,19 @@ export function Composer({ bot, account, typing = false, onSend, onCancel, onCon
               aria-label={`Message ${bot.name}`}
               className="block max-h-[200px] min-h-8 flex-1 resize-none bg-transparent px-1 py-[5px] text-[14px] leading-[22px] text-ink outline-none placeholder:text-ink-muted"
             />
+            <button
+              type="button"
+              onClick={() => void toggleVoice()}
+              disabled={transcribing}
+              aria-label={recording ? desktopCopy('停止语音输入', 'Stop voice input') : desktopCopy('语音输入', 'Voice input')}
+              title={recording ? desktopCopy('停止语音输入', 'Stop voice input') : desktopCopy('语音输入', 'Voice input')}
+              className={cn(
+                'press-icon grid size-8 shrink-0 place-items-center rounded-full',
+                recording ? 'bg-red-500 text-white' : 'text-ink-muted hover:bg-hover disabled:opacity-50'
+              )}
+            >
+              {transcribing ? <Loader2 className="size-4 animate-spin" /> : <Mic className="size-4" />}
+            </button>
             {(!typing || !onCancel || hasContent) && (
               <button
                 type="button"

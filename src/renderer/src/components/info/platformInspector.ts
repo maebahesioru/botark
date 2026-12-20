@@ -144,6 +144,14 @@ export const PLATFORM_INSPECTORS: Record<PlatformId, PlatformInspectorSpec> = {
     supportsWebSession: false,
     supportsQuickNewConversation: false,
     tabs: [{ id: 'overview', label: 'Overview' }]
+  },
+  today: {
+    platformId: 'today',
+    displayName: 'Today',
+    protocolLabel: 'Today API · /v1/messages',
+    supportsWebSession: false,
+    supportsQuickNewConversation: false,
+    tabs: [{ id: 'overview', label: 'Overview' }]
   }
 }
 

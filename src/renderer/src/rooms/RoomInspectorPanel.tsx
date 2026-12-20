@@ -164,7 +164,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                       value={room.limit}
                       onChange={(limit) => updateRoomConfig(room.id, { limit })}
                       min={1}
-                      max={24}
+                      max={48}
                       suffix={desktopCopy("轮", " rounds")}
                       aria-label={desktopCopy("单轮上限", "Per-turn limit")}
                     />
@@ -205,7 +205,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                     const cannotRemove = Boolean(room.coordinatorId) || room.members.length <= 1
                     const eligibleTargets = otherRooms.filter(
                       (r) =>
-                        r.members.length < 6 &&
+                        r.members.length < 12 &&
                         !r.members.some(
                           (tm) =>
                             tm.botId === m.botId ||
@@ -356,13 +356,13 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                                   className="h-7 w-full rounded-md border border-line bg-main px-2 text-[11.5px] text-ink outline-none focus:border-ink/30"
                                 >
                                   {otherRooms.map((r) => {
-                                    const full = r.members.length >= 6
+                                    const full = r.members.length >= 12
                                     const dup = r.members.some(
                                       (tm) =>
                                         tm.botId === m.botId ||
                                         tm.name.toLowerCase() === m.name.toLowerCase()
                                     )
-                                    const reason = full ? desktopCopy("已满 6 人", "Full (6 members)") : dup ? desktopCopy("已存在", "Exists") : ''
+                                    const reason = full ? desktopCopy("已满 12 人", "Full (12 members)") : dup ? desktopCopy("已存在", "Exists") : ''
                                     return (
                                       <option key={r.id} value={r.id} disabled={Boolean(reason)}>
                                         {r.title}

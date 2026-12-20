@@ -11,6 +11,8 @@ export type MobilePlatformId =
   | 'ds-bot'
   | 'orca'
   | 'today'
+  | 'gemini'
+  | 'gemini-web'
 export type MobileConnectionStatus = 'online' | 'busy' | 'attention' | 'offline' | 'error'
 
 export const MOBILE_SYNC_CHANNELS = {
@@ -184,10 +186,10 @@ export const MOBILE_SYNC_ORCA_PLATFORM_CAPABILITY = 'orca-platform-v1' as const
 export const MOBILE_SYNC_ROOM_CREATE_CAPABILITY = 'room-create-v1' as const
 
 export const MOBILE_ROOM_MIN_MEMBERS = 2
-export const MOBILE_ROOM_MAX_MEMBERS = 6
+export const MOBILE_ROOM_MAX_MEMBERS = 12
 export const MOBILE_ROOM_MIN_TURN_LIMIT = 1
-export const MOBILE_ROOM_MAX_TURN_LIMIT = 24
-export const MOBILE_ROOM_DEFAULT_TURN_LIMIT = 8
+export const MOBILE_ROOM_MAX_TURN_LIMIT = 48
+export const MOBILE_ROOM_DEFAULT_TURN_LIMIT = 24
 export const MOBILE_ROOM_TITLE_MAX_CHARS = 120
 export const MOBILE_ROOM_GOAL_MAX_CHARS = 8_000
 

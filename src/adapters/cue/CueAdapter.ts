@@ -87,6 +87,8 @@ export class CueAdapter implements PlatformAdapter {
   private readonly accountSlots = new Map<string, string>()
   private readonly listeners = new Set<AdapterListener>()
   private bridgeUnsub: Unsubscribe | null = null
+  private readonly cuePollTimers = new Map<string, ReturnType<typeof setInterval>>()
+  private readonly cueSeenBySession = new Map<string, Set<string>>()
 
   constructor() {
     this.ensureMainEventWired()
@@ -346,6 +348,7 @@ export class CueAdapter implements PlatformAdapter {
       })
       await this.refreshAgents(accountId)
       this.setStatus(accountId, 'online')
+      this.startCuePolling(accountId)
       return 'online'
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
@@ -356,7 +359,65 @@ export class CueAdapter implements PlatformAdapter {
   }
 
   async disconnect(accountId: string): Promise<void> {
+    const timer = this.cuePollTimers.get(accountId)
+    if (timer) clearInterval(timer)
+    this.cuePollTimers.delete(accountId)
     this.setStatus(accountId, 'offline')
+  }
+
+  /** Poll Cue histories across agents so proactive turns in other sessions are not missed. */
+  private startCuePolling(accountId: string): void {
+    if (this.cuePollTimers.has(accountId)) return
+    const timer = setInterval(() => void this.pollCueSessions(accountId), 20_000)
+    timer.unref?.()
+    this.cuePollTimers.set(accountId, timer)
+    void this.pollCueSessions(accountId)
+  }
+
+  private async pollCueSessions(accountId: string): Promise<void> {
+    const bridge = getBotHubBridge()?.cue
+    if (!bridge?.rpc) return
+    try {
+      const res = await bridge.rpc({ accountId, op: 'listTasks' })
+      if (!res.ok) return
+      const tasks = ((res.data as { tasks?: Array<Record<string, unknown>> } | undefined)?.tasks ?? []).slice(0, 8)
+      for (const task of tasks) {
+        const sessionId = typeof task.sessionId === 'string' ? task.sessionId : undefined
+        if (!sessionId) continue
+        const hist = await bridge.rpc({ accountId, op: 'getHistory', sessionId, limit: 50 })
+        if (!hist.ok) continue
+        const data = hist.data as { messages?: Array<Record<string, unknown>> } | undefined
+        const list = (data?.messages ?? []).slice().reverse()
+        const seenKey = `${accountId}|${sessionId}`
+        let seen = this.cueSeenBySession.get(seenKey)
+        if (!seen) {
+          seen = new Set(list.map((m) => String(m.id ?? m.messageId ?? '')).filter(Boolean))
+          this.cueSeenBySession.set(seenKey, seen)
+          continue
+        }
+        for (const m of list) {
+          const id = String(m.id ?? m.messageId ?? '')
+          if (!id || seen.has(id)) continue
+          seen.add(id)
+          const role = String(m.role ?? m.sender ?? '')
+          if (!/^(assistant|bot)$/i.test(role)) continue
+          if (m.isStreaming === true) continue
+          const text = String(m.content ?? m.text ?? '').trim()
+          if (!text) continue
+          const incoming: IncomingMessage = {
+            id,
+            conversationId: accountId,
+            sessionId,
+            accountId,
+            text,
+            createdAt: typeof m.createdAt === 'number' ? m.createdAt : Date.parse(String(m.createdAt ?? '')) || Date.now()
+          }
+          this.emit({ type: 'message', message: incoming })
+        }
+      }
+    } catch {
+      /* ignore transient polling errors */
+    }
   }
 
   async openLogin(accountId: string): Promise<ConnectionStatus> {

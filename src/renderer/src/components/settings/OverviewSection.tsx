@@ -35,7 +35,8 @@ const PLATFORMS = [
   { id: 'antigravity', tab: 'antigravity-accounts', desc: 'Google Cloud' },
   { id: 'cue', tab: 'cue-accounts', desc: 'Cue native / API' },
   { id: 'ds-bot', tab: 'ds-bot-accounts', desc: 'DSH open-source team' },
-  { id: 'orca', tab: 'orca-accounts', desc: 'Orca CLI bots' }
+  { id: 'orca', tab: 'orca-accounts', desc: 'Orca CLI bots' },
+  { id: 'today', tab: 'today-accounts', desc: 'Today personal agent' }
 ] as const
 
 export function OverviewSection({

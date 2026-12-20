@@ -11,6 +11,9 @@ import {
   Pin,
   PinOff,
   Plus,
+  Mic,
+  Paperclip,
+  Loader2,
   Square,
   X
 } from 'lucide-react'
@@ -138,7 +141,7 @@ function CreateRoom() {
   const [ids, setIds] = useState<string[]>(() => onlineBots.slice(0, 3).map((b) => b.id))
   const [title, setTitle] = useState('')
   const [mode, setMode] = useState<CollabRoom['mode']>('auto')
-  const [limit, setLimit] = useState(8)
+  const [limit, setLimit] = useState(24)
   const [error, setError] = useState('')
   const [pokeMap, setPokeMap] = useState<Record<string, number>>({})
 
@@ -160,7 +163,7 @@ function CreateRoom() {
     setPokeMap((prev) => ({ ...prev, [botId]: (prev[botId] ?? 0) + 1 }))
     setIds((prev) => {
       if (prev.includes(botId)) return prev.filter((id) => id !== botId)
-      if (prev.length >= 6) return prev
+      if (prev.length >= 12) return prev
       return [...prev, botId]
     })
   }
@@ -228,8 +231,8 @@ function CreateRoom() {
           {/* Sculpted 2-Column Bot Cards */}
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between px-0.5 text-[12px] text-ink-muted">
-              <span>{desktopCopy("选择 2–6 位成员", "Choose 2–6 members")}</span>
-              <span className="tabular-nums">{ids.length} / 6</span>
+              <span>{desktopCopy("选择 2–12 位成员", "Choose 2–12 members")}</span>
+              <span className="tabular-nums">{ids.length} / 12</span>
             </div>
 
             {bots.length === 0 ? (
@@ -245,7 +248,7 @@ function CreateRoom() {
                   const isOnline = roomEligible && isReadyStatus(acc?.status)
                   const orderIndex = ids.indexOf(b.id)
                   const checked = orderIndex >= 0
-                  const maxReached = !roomEligible || (!checked && ids.length >= 6)
+                  const maxReached = !roomEligible || (!checked && ids.length >= 12)
                   const platform = getPlatform(b.platformId)
                   const connectAndSelect = async () => {
                     if (!roomEligible || !b.activeAccountId || acc?.pending) return
@@ -253,7 +256,7 @@ function CreateRoom() {
                     const nextStatus = useBotStore.getState().accounts[b.activeAccountId]?.status
                     if (isReadyStatus(nextStatus)) {
                       setIds((prev) =>
-                        prev.includes(b.id) || prev.length >= 6 ? prev : [...prev, b.id]
+                        prev.includes(b.id) || prev.length >= 12 ? prev : [...prev, b.id]
                       )
                     }
                   }
@@ -363,7 +366,7 @@ function CreateRoom() {
                 value={limit}
                 onChange={setLimit}
                 min={1}
-                max={24}
+                max={48}
                 suffix={desktopCopy("轮", " rounds")}
                 aria-label={desktopCopy("轮数上限", "Maximum number of rounds")}
               />
@@ -708,6 +711,52 @@ export function RoomView({ id }: { id: string }) {
 
   const [text, setText] = useState('')
   const [references, setReferences] = useState<RoomReference[]>([])
+  const [recording, setRecording] = useState(false)
+  const [transcribing, setTranscribing] = useState(false)
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const voiceChunksRef = useRef<Blob[]>([])
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const toggleVoice = async (): Promise<void> => {
+    if (recording) {
+      recorderRef.current?.stop()
+      return
+    }
+    if (transcribing) return
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const recorder = new MediaRecorder(stream)
+      recorderRef.current = recorder
+      voiceChunksRef.current = []
+      recorder.ondataavailable = (event) => { if (event.data.size > 0) voiceChunksRef.current.push(event.data) }
+      recorder.onstop = async () => {
+        setRecording(false)
+        stream.getTracks().forEach((track) => track.stop())
+        const blob = new Blob(voiceChunksRef.current, { type: recorder.mimeType || 'audio/webm' })
+        voiceChunksRef.current = []
+        if (blob.size < 64) return
+        setTranscribing(true)
+        try {
+          const buf = await blob.arrayBuffer()
+          const res = await window.electron?.voice?.transcribe(new Uint8Array(buf), blob.type)
+          const spoken = res?.ok ? (res.text ?? '').trim() : ''
+          if (spoken) setText((prev) => (prev ? prev + ' ' : '') + spoken)
+        } catch { /* ignore */ } finally { setTranscribing(false) }
+      }
+      recorder.start()
+      setRecording(true)
+    } catch { setRecording(false) }
+  }
+  const onPickFiles = async (files: FileList | null): Promise<void> => {
+    if (!files) return
+    const added: RoomReference[] = []
+    for (const file of Array.from(files).slice(0, 8)) {
+      if (file.size > 200_000) continue
+      const content = await file.text().catch(() => '')
+      if (!content.trim()) continue
+      added.push({ label: file.name, text: content.slice(0, 100_000) })
+    }
+    if (added.length) setReferences((prev) => [...prev, ...added].slice(0, 12))
+  }
   const [multiline, setMultiline] = useState(false)
   const [mentionCursor, setMentionCursor] = useState(0)
   const transcriptRef = useRef<HTMLDivElement>(null)
@@ -936,7 +985,7 @@ export function RoomView({ id }: { id: string }) {
         </div>
       </PaneHeader>
 
-      <TranscriptSearchBar conversationId={id} messages={room.messages} focusMessage={focusRoomMessage} />
+      <TranscriptSearchBar conversationId={id} messages={room.messages.filter((m) => !m.localOnly)} focusMessage={focusRoomMessage} />
       <RoomGoalStrip room={room} />
       {error && (
         <div className="mx-auto mt-2 flex max-w-[780px] flex-wrap items-center gap-2 px-4">
@@ -1008,7 +1057,7 @@ export function RoomView({ id }: { id: string }) {
           <div className="flex flex-col gap-5">
             <RoomTranscript
               members={room.members}
-              messages={liveReply ? [...room.messages, liveReply] : room.messages}
+              messages={liveReply ? [...room.messages.filter((m) => !m.localOnly), liveReply] : room.messages.filter((m) => !m.localOnly)}
               finalId={room.finalId}
               onMentionReply={insertMention}
               onExport={exportMessage}
@@ -1146,6 +1195,35 @@ export function RoomView({ id }: { id: string }) {
                 className="block max-h-[200px] min-h-8 flex-1 resize-none bg-transparent px-1.5 py-[5px] text-[14px] leading-[22px] text-ink outline-none placeholder:text-ink-muted"
               />
 
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => { void onPickFiles(e.target.files); e.target.value = '' }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                aria-label={desktopCopy("添付ファイルを追加", "Attach files")}
+                title={desktopCopy("添付ファイルを追加", "Attach files")}
+                className="press-icon grid size-8 shrink-0 place-items-center rounded-full text-ink-muted hover:bg-hover"
+              >
+                <Paperclip className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void toggleVoice()}
+                disabled={transcribing}
+                aria-label={recording ? desktopCopy("停止语音输入", "Stop voice input") : desktopCopy("语音输入", "Voice input")}
+                title={recording ? desktopCopy("停止语音输入", "Stop voice input") : desktopCopy("语音输入", "Voice input")}
+                className={cn(
+                  'press-icon grid size-8 shrink-0 place-items-center rounded-full disabled:opacity-50',
+                  recording ? 'bg-red-500 text-white' : 'text-ink-muted hover:bg-hover'
+                )}
+              >
+                {transcribing ? <Loader2 className="size-4 animate-spin" /> : <Mic className="size-4" />}
+              </button>
               {speaker && !canSend ? (
                 <button
                   type="button"

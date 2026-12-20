@@ -1,4 +1,14 @@
 import type { DispatchMcpBridge } from './dispatchMcp'
+import type {
+  TodayAuthStatus,
+  TodayImportRequest,
+  TodayMessagesRequest,
+  TodayMessagesResult,
+  TodayRpcRequest,
+  TodayRpcResult,
+  TodaySendRequest,
+  TodaySendResult
+} from './today'
 import type { SlackBridge } from './slack'
 import type { WorkspaceBridge } from './workspace'
 import type { PortalBridge } from './workspacePortal'
@@ -239,6 +249,17 @@ export interface HarkBridge {
   onEvent(listener: (event: HarkMainEvent) => void): () => void
 }
 
+export interface TodayBridge {
+  authStatus(accountId: string): Promise<TodayAuthStatus>
+  listAccounts(): Promise<TodayAuthStatus[]>
+  importCredentials(request: TodayImportRequest): Promise<TodayAuthStatus>
+  clearAuth(accountId: string): Promise<TodayAuthStatus>
+  sendMessage(request: TodaySendRequest): Promise<TodaySendResult>
+  messages(request: TodayMessagesRequest): Promise<TodayMessagesResult>
+  rpc(request: TodayRpcRequest): Promise<TodayRpcResult>
+  openLogin(accountId: string): Promise<TodayAuthStatus>
+}
+
 export interface DotBridge {
   openLogin(request: DotOpenLoginRequest): Promise<DotAuthStatus>
   cancelLogin(accountId: string): Promise<DotAuthStatus>
@@ -346,6 +367,7 @@ export interface VaultBridge {
 }
 
 export interface BotHubBridge {
+  readonly voice?: import('./voice').VoiceBridge
   readonly gemini?: import('./gemini').GeminiBridge
   /** Node-style platform string, e.g. "darwin", "win32", "linux". */
   readonly platform: string
@@ -362,6 +384,7 @@ export interface BotHubBridge {
   readonly grok: GrokBridge
   readonly hark: HarkBridge
   readonly dot: DotBridge
+  readonly today?: TodayBridge
   readonly hermes: HermesBridge
   readonly antigravity: AntigravityBridge
   readonly geminiWeb?: GeminiWebBridge

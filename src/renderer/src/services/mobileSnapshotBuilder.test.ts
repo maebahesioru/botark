@@ -333,7 +333,7 @@ describe('createMobileSnapshotBuilder', () => {
 
   it('syncs orca bots, accounts, messages and room member platformId while gemini stays desktop-only', () => {
     expect(isDesktopOnlyMobilePlatform('orca')).toBe(false)
-    expect(isDesktopOnlyMobilePlatform('gemini')).toBe(true)
+    expect(isDesktopOnlyMobilePlatform('gemini')).toBe(false)
 
     useBotStore.setState((s) => ({
       accounts: {

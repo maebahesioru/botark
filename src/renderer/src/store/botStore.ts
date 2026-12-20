@@ -1,5 +1,6 @@
 import { thoughtTools } from '@adapters/gemini/adapter'
 import { create } from 'zustand'
+import { forwardSpontaneousMessage } from '@/rooms/spontaneousBridge'
 import { persist } from 'zustand/middleware'
 import { shallow } from 'zustand/shallow'
 import { adapterRegistry } from '@adapters/registry'
@@ -151,6 +152,7 @@ export interface BotHubState {
     | 'cue-accounts'
     | 'ds-bot-accounts'
     | 'orca-accounts'
+    | 'today-accounts'
     | 'mcp-hub'
     | 'dispatch-mcp'
     | 'mobile-sync'
@@ -209,6 +211,7 @@ export interface BotHubState {
       | 'cue-accounts'
       | 'ds-bot-accounts'
       | 'orca-accounts'
+      | 'today-accounts'
       | 'mcp-hub'
       | 'dispatch-mcp'
       | 'mobile-sync'
@@ -506,6 +509,37 @@ export const useBotStore = create<BotHubState>()(
     return { selection, before, target: { ...bot, activeSessionId: sessionId } }
   }
 
+
+/** Forward newly hydrated bot messages that read as proactive pushes (not replies to a user turn) into rooms. */
+function forwardHydratedSpontaneousMessages(botId: string, before: ChatMessage[], hydrated: ChatMessage[]): void {
+  const beforeIds = new Set(before.map((m) => m.id))
+  const sorted = [...hydrated].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+  let prevRole: string | undefined
+  for (const m of sorted) {
+    if (m.role === 'user') {
+      prevRole = m.role
+      continue
+    }
+    const text = (m.text ?? '').trim()
+    const delivery = (m as { delivery?: string }).delivery
+    const partial = delivery === 'sending' || delivery === 'accepted' || delivery === 'streaming'
+    if (m.role === 'bot' && !beforeIds.has(m.id) && prevRole !== 'user' && text && !partial && !/^\s*\[TOOL\]/i.test(text)) {
+      // Keep attachment references (docs/files) alongside the message text so rooms do not see only a bare filename.
+      const refs = (m.attachments ?? [])
+        .map((a) => {
+          const x = a as unknown as Record<string, unknown>
+          const name = typeof x.name === 'string' ? x.name : typeof x.fileName === 'string' ? x.fileName : ''
+          const url = typeof x.url === 'string' ? x.url : typeof x.path === 'string' ? x.path : ''
+          return [name, url].filter(Boolean).join(' ')
+        })
+        .filter((v) => v && !text.includes(v))
+      const body = refs.length ? `${text}\n${refs.map((r) => `[${r}]`).join(' ')}` : text
+      forwardSpontaneousMessage(botId, body, m.id)
+    }
+    prevRole = m.role
+  }
+}
+
   const commitHistory = (
     bot: Bot,
     selection: symbol,
@@ -514,6 +548,7 @@ export const useBotStore = create<BotHubState>()(
     mergeOptions?: HydratedMergeOptions
   ) => {
     if (!isCurrentSession(bot, selection)) return
+    forwardHydratedSpontaneousMessages(bot.id, before, history)
     historyRefreshCoordinator.markHydrated(bot)
     set((state) => {
       if (!isCurrentSession(bot, selection)) return state
@@ -636,7 +671,8 @@ export const useBotStore = create<BotHubState>()(
               : platformId === 'gemini-web' ? bridge?.geminiWeb
               : platformId === 'cue' ? bridge?.cue
               : platformId === 'ds-bot' ? bridge?.dsBot
-              : platformId === 'orca' ? bridge?.orca : undefined
+              : platformId === 'orca' ? bridge?.orca
+              : platformId === 'today' ? bridge?.today : undefined
             await platformBridge?.clearAuth?.(accountId)
           } finally {
             if (platformId === 'grok') (adapter as { clearAuth?: (id: string) => void })?.clearAuth?.(accountId)
@@ -799,6 +835,7 @@ export const useBotStore = create<BotHubState>()(
       const before = get().messages[bot.id] ?? []
       const applyHydrated = (hydrated: ChatMessage[] | undefined, mergeOptions?: HydratedMergeOptions) => {
         if (!hydrated || !isCurrent()) return
+        forwardHydratedSpontaneousMessages(bot.id, before, hydrated)
         historyRefreshCoordinator.markHydrated(bot)
         set((s) => {
           if (!isCurrent()) return s
@@ -1460,7 +1497,7 @@ export const useBotStore = create<BotHubState>()(
 
     renameBot: (botId, name) => {
       const trimmed = name.trim()
-      if (trimmed) patchBot(botId, () => ({ name: trimmed }))
+      if (trimmed) patchBot(botId, () => ({ name: trimmed, nameLocked: true }))
     },
 
     setBotAvatar: (botId, avatar) => patchBot(botId, () => ({ avatar })),
@@ -2623,7 +2660,7 @@ export const useBotStore = create<BotHubState>()(
           nextBots[exactIdx] = {
             ...prev,
             name:
-              isGenericGrokName(prev.name) && agent.name
+              !prev.nameLocked && isGenericGrokName(prev.name) && agent.name
                 ? disambiguateGrokBotName(nextBots, agent.name, otherGrokNames, accountSuffix)
                 : prev.name,
             description: agent.description ?? prev.description,
@@ -2650,7 +2687,7 @@ export const useBotStore = create<BotHubState>()(
           claimedBotIds.add(prev.id)
           nextBots[placeholderIdx] = {
             ...prev,
-            name: agent.name ? disambiguateGrokBotName(nextBots, agent.name, otherGrokNames, accountSuffix) : prev.name,
+            name: agent.name && !prev.nameLocked ? disambiguateGrokBotName(nextBots, agent.name, otherGrokNames, accountSuffix) : prev.name,
             selectedAgentId: agent.id,
             description: agent.description ?? prev.description,
             ...(agent.avatarShape ? { avatarShape: agent.avatarShape } : {}),
@@ -2855,7 +2892,7 @@ export const useBotStore = create<BotHubState>()(
           nextBots[exactIdx] = {
             ...prev,
             name:
-              isGenericDsBotName(prev.name) && agent.name
+              !prev.nameLocked && isGenericDsBotName(prev.name) && agent.name
                 ? disambiguateDsBotName(nextBots, agent.name, otherDsNames, accountSuffix)
                 : prev.name,
             description: agent.description ?? prev.description,
@@ -2881,7 +2918,7 @@ export const useBotStore = create<BotHubState>()(
           claimedBotIds.add(prev.id)
           nextBots[placeholderIdx] = {
             ...prev,
-            name: agent.name
+            name: agent.name && !prev.nameLocked
               ? disambiguateDsBotName(nextBots, agent.name, otherDsNames, accountSuffix)
               : prev.name,
             selectedAgentId: agent.id,
@@ -3474,6 +3511,7 @@ export const useBotStore = create<BotHubState>()(
         await bridge?.hermes?.clearAuth?.('*').catch(() => undefined)
         await bridge?.dsBot?.clearAuth?.('*').catch(() => undefined)
         await bridge?.orca?.clearAuth?.('*').catch(() => undefined)
+        await bridge?.today?.clearAuth?.('*').catch(() => undefined)
         await bridge?.muse?.clearProxyPool?.().catch(() => undefined)
         await bridge?.vault?.clearAll?.().catch(() => undefined)
         try {

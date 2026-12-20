@@ -6,6 +6,7 @@ import type { PlatformId } from '@adapters/types'
 import { HermesAccountsSettingsPanel } from '@/components/hermes/HermesAccountsSettingsPanel'
 import { DsBotAccountsSettingsPanel } from '@/components/dsbot/DsBotAccountsSettingsPanel'
 import { OrcaAccountsSettingsPanel } from '@/components/orca/OrcaAccountsSettingsPanel'
+import { TodayAccountsSettingsPanel } from '@/components/today/TodayAccountsSettingsPanel'
 import { PaneHeader } from '@/components/layout/PaneHeader'
 import { MobileSyncSettingsPanel } from '@/components/mobile-sync/MobileSyncSettingsPanel'
 import { ArkMobileLinkSvg } from '@/components/ui/ArkGlyphs'
@@ -130,6 +131,13 @@ export function SettingsView() {
       platformId: 'orca',
       count: accountCount('orca')
     },
+    {
+      id: 'today-accounts',
+      label: 'Today',
+      icon: Sparkles,
+      platformId: 'today',
+      count: accountCount('today')
+    },
     { id: 'mcp-hub', label: tr('MCP & Workspace'), icon: Server },
     { id: 'dispatch-mcp', label: tr('Dot MCP Connector'), icon: Cable },
     { id: 'mobile-sync', label: tr('Mobile Sync'), icon: Smartphone },
@@ -239,6 +247,7 @@ export function SettingsView() {
             {settingsTab === 'hermes-accounts' && <HermesAccountsSettingsPanel />}
             {settingsTab === 'ds-bot-accounts' && <DsBotAccountsSettingsPanel />}
             {settingsTab === 'orca-accounts' && <OrcaAccountsSettingsPanel />}
+            {settingsTab === 'today-accounts' && <TodayAccountsSettingsPanel />}
             {settingsTab === 'dispatch-mcp' && <DispatchMcpSettingsPanel />}
             {settingsTab === 'mobile-sync' && <MobileSyncSettingsPanel />}
             <ProxyPoolSection

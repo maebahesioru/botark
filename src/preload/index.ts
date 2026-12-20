@@ -18,6 +18,7 @@ import {
   HARK_CHANNELS,
   HERMES_CHANNELS,
   ORCA_CHANNELS,
+  TODAY_CHANNELS,
   MUSE_CHANNELS,
   UPDATE_CHANNELS,
   VAULT_CHANNELS,
@@ -44,6 +45,8 @@ import {
   type MobileSendResult,
   type MobileSyncStateView
 } from '@shared/mobileSync'
+
+import { VOICE_CHANNELS } from '@shared/voice'
 
 const bridge: BotHubBridge = {
   platform: process.platform,
@@ -180,6 +183,19 @@ const bridge: BotHubBridge = {
       ipcRenderer.on(DOT_CHANNELS.event, handler)
       return () => ipcRenderer.removeListener(DOT_CHANNELS.event, handler)
     }
+  },
+  voice: {
+    transcribe: (audio, mimeType) => ipcRenderer.invoke(VOICE_CHANNELS.transcribe, { audio, mimeType })
+  },
+  today: {
+    authStatus: (accountId) => ipcRenderer.invoke(TODAY_CHANNELS.authStatus, accountId),
+    listAccounts: () => ipcRenderer.invoke(TODAY_CHANNELS.listAccounts),
+    importCredentials: (request) => ipcRenderer.invoke(TODAY_CHANNELS.importCredentials, request),
+    clearAuth: (accountId) => ipcRenderer.invoke(TODAY_CHANNELS.clearAuth, accountId),
+    sendMessage: (request) => ipcRenderer.invoke(TODAY_CHANNELS.sendMessage, request),
+    messages: (request) => ipcRenderer.invoke(TODAY_CHANNELS.messages, request),
+    rpc: (request) => ipcRenderer.invoke(TODAY_CHANNELS.rpc, request),
+    openLogin: (accountId) => ipcRenderer.invoke(TODAY_CHANNELS.openLogin, accountId)
   },
   hermes: {
     configure: (request) => ipcRenderer.invoke(HERMES_CHANNELS.configure, request),

@@ -5,7 +5,7 @@ import { registerWorkspaceIpc, stopWorkspaces } from './mcp/hub'
 import { registerWorkspacePortalIpc, stopWorkspacePortals } from './mcp/workspacePortal'
 import { registerDispatchMcpIpc, stopDispatchConnector } from './mcp/dispatchIpc'
 import { join } from 'node:path'
-import { app, autoUpdater, BrowserWindow, ipcMain, Menu, shell } from 'electron'
+import { app, autoUpdater, BrowserWindow, ipcMain, Menu, shell, Tray } from 'electron'
 import { SETTINGS_MENU_CHANNEL } from '@shared/settingsMenu'
 import { createSettingsRequestQueue, settingsMenuTemplate } from './settingsMenu'
 import { attachWebViewManager, registerWebViewIpc } from './webViewIpc'
@@ -30,12 +30,14 @@ import { cancelAllGeminiWebRuns } from './gemini-web/geminiWebClient'
 import { registerDsBotIpc } from './dsbot/dsBotIpc'
 import { registerOrcaIpc, cancelAllOrcaRuns } from './orca/orcaIpc'
 import { cancelAllDsBotRuns } from './dsbot/dsBotClient'
-import { registerMobileSyncIpc, stopMobileSyncServer } from './mobileSync/mobileSyncIpc'
+import { autoStartMobileSyncServer, registerMobileSyncIpc, stopMobileSyncServer } from './mobileSync/mobileSyncIpc'
+import { registerTodayIpc } from './today/todayIpc'
 import { applyAllStoredProxies } from './muse/accountProxy'
 import { closeAllLocalProxyBridges } from './localProxyBridge'
 import { hardenVaultFilePermissions, registerVaultIpc } from './securityVault'
 import { getAppWindowIcon } from './appIcon'
 import { resolveUserDataDir } from './portableDataDir'
+import { registerVoiceIpc } from './voiceIpc'
 
 try {
   app.commandLine?.appendSwitch?.('disable-blink-features', 'AutomationControlled')
@@ -45,6 +47,7 @@ try {
 
 const isMac = process.platform === 'darwin'
 let mainWindow: BrowserWindow | null = null
+let appTray: Tray | null = null
 let quitting = false
 let readyForDeepLinks = false
 const pendingCueCallbacks: string[] = []
@@ -176,7 +179,9 @@ function createMainWindow(): BrowserWindow {
       nodeIntegration: false,
       sandbox: true,
       // Built-in PDF viewer for previewed PDFs (blob: iframes in NativeDocumentDialog).
-      plugins: true
+      plugins: true,
+      // Keep timers/WebSockets responsive while the window is hidden in the background.
+      backgroundThrottling: false
     }
   })
 
@@ -200,10 +205,11 @@ function createMainWindow(): BrowserWindow {
   // macOS: the red button hides the window instead of destroying it. A
   // re-created window used to start a second Muse session manager while the
   // old one kept its timers and gateways running (one leak per reopen).
+  // Closing the window hides BotArk to the tray and keeps all agent adapters,
+  // room turns, polling and the mobile-sync server running in the background.
   win.on('close', (event) => {
-    if (isMac && !quitting) {
+    if (!quitting) {
       event.preventDefault()
-      // Hiding a fullscreen window leaves an empty black Space behind.
       if (win.isFullScreen()) {
         win.once('leave-full-screen', () => win.hide())
         win.setFullScreen(false)
@@ -212,6 +218,25 @@ function createMainWindow(): BrowserWindow {
       }
     }
   })
+  if (!appTray) {
+    try {
+      const icon = getAppWindowIcon()
+      if (icon) {
+        appTray = new Tray(icon)
+        appTray.setToolTip('BotArk')
+        appTray.setContextMenu(
+          Menu.buildFromTemplate([
+            { label: 'BotArk を開く', click: () => { if (!win.isDestroyed()) { win.show(); win.focus() } } },
+            { type: 'separator' },
+            { label: '終了', click: () => { quitting = true; app.quit() } }
+          ])
+        )
+        appTray.on('click', () => { if (!win.isDestroyed()) { win.show(); win.focus() } })
+      }
+    } catch {
+      /* tray is best effort */
+    }
+  }
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
   })
@@ -313,7 +338,10 @@ app.whenReady().then(async () => {
   registerGeminiWebIpc()
   registerDsBotIpc()
   registerOrcaIpc(() => mainWindow)
+  registerTodayIpc(() => mainWindow)
+  registerVoiceIpc()
   registerMobileSyncIpc()
+  void autoStartMobileSyncServer()
   registerVaultIpc()
   registerWorkspaceIpc(() => mainWindow)
   registerWorkspacePortalIpc(() => mainWindow)
@@ -337,5 +365,6 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
-  if (!isMac) app.quit()
+  // Stay alive in background (tray) even if all windows are closed.
+  if (quitting) app.quit()
 })

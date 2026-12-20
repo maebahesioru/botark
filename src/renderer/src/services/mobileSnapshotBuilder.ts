@@ -19,7 +19,7 @@ import type { Bot, BotAccount, ChatMessage } from '@/types'
 import { deriveRoomTasks } from '@/workspace/roomTasks'
 
 const MAX_MESSAGES_PER_BOT = 60
-const MAX_MESSAGES_PER_ROOM = 60
+const MAX_MESSAGES_PER_ROOM = 300
 const MAX_TASKS_PER_ROOM = 40
 const MAX_MEDIA_CACHE_ENTRIES = 512
 const MAX_MOBILE_IMAGE_BYTES = 6 * 1024 * 1024
@@ -31,8 +31,9 @@ const MAX_MOBILE_VIDEO_BYTES = 8 * 1024 * 1024
  * desktop server strips it back out for clients that have not advertised the
  * `orca-platform-v1` capability (see `stripOrcaFromMobileSnapshot`).
  */
-export function isDesktopOnlyMobilePlatform(platformId: PlatformId): platformId is 'gemini' | 'gemini-web' {
-  return platformId === 'gemini' || platformId === 'gemini-web'
+export function isDesktopOnlyMobilePlatform(platformId: PlatformId): platformId is never {
+  void platformId
+  return false
 }
 
 const resolvedMediaCache = new Map<string, MuseMediaPartView>()
@@ -203,7 +204,9 @@ const MOBILE_PLATFORM_IDS = new Set<string>([
   'cue',
   'ds-bot',
   'orca',
-  'today'
+  'today',
+  'gemini',
+  'gemini-web'
 ])
 
 function toMobilePlatformId(platformId: PlatformId): MobilePlatformId | undefined {

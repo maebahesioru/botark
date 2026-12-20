@@ -314,9 +314,15 @@ const roomById = (id: string) => useRooms.getState().rooms.find((r) => r.id === 
 const forwardedSpontaneousRefs = new Set<string>()
 
 /** Append a bot-initiated message (not a room turn reply) to every room the bot belongs to. */
-export function appendSpontaneousBotMessage(botId: string, text: string, refId?: string): void {
+export function appendSpontaneousBotMessage(
+  botId: string,
+  text: string,
+  refId?: string,
+  media?: import('@adapters/types').MuseMediaPart[],
+  mediaSource?: RoomMessage['mediaSource']
+): void {
   const body = text.trim()
-  if (!body) return
+  if (!body && !media?.length) return
   if (refId) {
     const key = `${botId}|${refId}`
     if (forwardedSpontaneousRefs.has(key)) return
@@ -330,9 +336,9 @@ export function appendSpontaneousBotMessage(botId: string, text: string, refId?:
     const member = room.members.find((m) => m.botId === botId)
     if (!member) continue
     // Skip if the same bot text is already among the latest room posts (live vs history double delivery).
-    if (room.messages.slice(-5).some((m) => m.authorBotId === botId && m.text.trim() === body)) continue
+    if (body && room.messages.slice(-5).some((m) => m.authorBotId === botId && m.text.trim() === body)) continue
     // Post through the normal room pipeline so the room turn fires (coordinator / @mentions / auto first member).
-    void submitBrief(room.id, body, { author: member.name, messageId: createId('post') })
+    void submitBrief(room.id, body, { author: member.name, messageId: createId('post'), media, mediaSource })
   }
 }
 
@@ -729,7 +735,9 @@ type RoomIncomingReply = Pick<IncomingMessage, 'text' | 'media' | 'agentId' | 's
 
 function collectRoomReply(incoming: Iterable<RoomIncomingReply>, member: RoomMember, sessionId?: string) {
   const messages = [...incoming]
-  const text = messages.filter((m) => m.text.trim()).map((m) => m.text).join('\n\n')
+  const rawText = messages.filter((m) => m.text.trim()).map((m) => m.text).join('\n\n')
+  // Strip protocol-only event markers (e.g. <event-ref task_id=... event_id=... />) from displayed replies.
+  const text = rawText.replace(/<event-ref\b[^>]*\/?>/gi, '').replace(/\n{3,}/g, '\n\n').trim()
   const media = [...new Map(messages.flatMap((m) => (m.media ?? []).map((part) => [part.path, part] as const))).values()]
   const sourceMessage = messages.find((m) => m.media?.length ||
     (member.platform === 'grok' && /grok(?:att|store|doc):\/\//i.test(m.text)))
@@ -983,10 +991,12 @@ export function retryRoomBrief(id: string, botId?: string): Promise<void> {
 export async function submitBrief(
   id: string,
   input: string,
-  { author = 'User', messageId = createId('post'), references = [], slackDestination, timeouts }: {
+  { author = 'User', messageId = createId('post'), references = [], slackDestination, timeouts, media, mediaSource }: {
     author?: string
     messageId?: string
     references?: RoomReference[]
+    media?: import('@adapters/types').MuseMediaPart[]
+    mediaSource?: RoomMessage['mediaSource']
     slackDestination?: SlackDestination
     timeouts?: { prepMs?: number; turnMs?: number; predecessorGraceMs?: number }
   } = {}
@@ -994,7 +1004,7 @@ export async function submitBrief(
   reconcileRooms(id)
   const room = roomById(id)
   const text = input.trim() || (references.length ? '请查看随附资料。' : '')
-  if (!room || !text) return
+  if (!room || (!text && !media?.length)) return
   // Do NOT stop the active room run: a new message is an additional task and
   // runs in parallel with any in-flight turns (new/old tasks are independent).
   setError(id)
@@ -1007,7 +1017,9 @@ export async function submitBrief(
   runs.set(id, run)
   const message: RoomMessage = {
     id: messageId, author, text, createdAt: Date.now(),
-    ...(references.length ? { references } : {})
+    ...(references.length ? { references } : {}),
+    ...(media?.length ? { media } : {}),
+    ...(media?.length && mediaSource ? { mediaSource } : {})
   }
   try {
     update(id, (r) => ({ ...r, brief: text, finalId: undefined, messages: [...r.messages, message] }))
@@ -1041,6 +1053,7 @@ export async function submitBrief(
     let turnCounter = 0
     let stopAll = false
     let inFlight = 0
+    const runningMembers = new Set<string>()
     const runOne = async (
       next: { member: RoomMember; trigger: RoomMessage; handoff?: RoomMessage },
       turn: number
@@ -1187,7 +1200,7 @@ export async function submitBrief(
           queue.unshift({ member, trigger: result })
         } else if (coordinator && !isCoordinator) {
           if (!isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: result })
-        } else if (!queue.length && turn + 1 < latest.limit && !toolRecovery.has(member.botId)) {
+        } else if (!queue.length && runningMembers.size <= 1 && turn + 1 < latest.limit && !toolRecovery.has(member.botId)) {
           toolRecovery.add(member.botId)
           queue.push({ member, trigger: result })
         }
@@ -1196,6 +1209,7 @@ export async function submitBrief(
       for (const botId of targets) {
         const target = currentMembers.get(botId)
         if (!target || botId === member.botId || failed.has(botId)) continue
+        if (runningMembers.has(botId)) continue
         const queued = queue.find(({ member }) => member.botId === botId)
         if (queued) {
           queued.trigger = post
@@ -1227,11 +1241,17 @@ export async function submitBrief(
           return
         }
         const item = queue.shift()!
+        if (runningMembers.has(item.member.botId)) {
+          // Same member is already running a turn in parallel; do not start a duplicate turn.
+          continue
+        }
         const myTurn = turnCounter++
         inFlight++
+        runningMembers.add(item.member.botId)
         try {
           await runOne(item, myTurn)
         } finally {
+          runningMembers.delete(item.member.botId)
           inFlight--
         }
       }

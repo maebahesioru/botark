@@ -341,7 +341,7 @@ describe('validateMobileRoomCreateInput', () => {
     expect(validateMobileRoomCreateInput({})).toMatchObject({ ok: false, code: 'invalid_request' })
     expect(validateMobileRoomCreateInput({ memberIds: 'bot_1' })).toMatchObject({ ok: false, code: 'invalid_request' })
     expect(validateMobileRoomCreateInput({ memberIds: ['bot_1'] })).toMatchObject({ ok: false, code: 'invalid_member_count' })
-    expect(validateMobileRoomCreateInput({ memberIds: ['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7'] }))
+    expect(validateMobileRoomCreateInput({ memberIds: Array.from({ length: 13 }, (_, i) => `bot_${i + 1}`) }))
       .toMatchObject({ ok: false, code: 'invalid_member_count' })
     expect(validateMobileRoomCreateInput({ memberIds: ['bot_1', 'bot_1'] }))
       .toMatchObject({ ok: false, code: 'invalid_request' })
@@ -367,7 +367,7 @@ describe('validateMobileRoomCreateInput', () => {
 
     expect(validateMobileRoomCreateInput({ memberIds: ['b1', 'b2'], mode: 'coordinator' }))
       .toMatchObject({ ok: false, code: 'invalid_request' })
-    for (const turnLimit of [0, 25, 1.5, Number.NaN, '8']) {
+    for (const turnLimit of [0, 49, 1.5, Number.NaN, '8']) {
       expect(validateMobileRoomCreateInput({ memberIds: ['b1', 'b2'], turnLimit }))
         .toMatchObject({ ok: false, code: 'invalid_request' })
     }

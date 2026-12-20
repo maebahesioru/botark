@@ -929,6 +929,17 @@ export type GrokRpcResponse =
   | { ok: false; status: number; code?: string; message: string; body?: string }
 
 
+export const TODAY_CHANNELS = {
+  authStatus: 'bothub:today:auth-status',
+  listAccounts: 'bothub:today:list-accounts',
+  importCredentials: 'bothub:today:import-credentials',
+  clearAuth: 'bothub:today:clear-auth',
+  sendMessage: 'bothub:today:send-message',
+  messages: 'bothub:today:messages',
+  rpc: 'bothub:today:rpc',
+  openLogin: 'bothub:today:open-login'
+} as const
+
 export const HARK_CHANNELS = {
   openLogin: 'bothub:hark:open-login',
   cancelLogin: 'bothub:hark:cancel-login',
@@ -1543,7 +1554,7 @@ export interface SecurityStoreAudit {
 
 export interface SecurityAccountAudit {
   accountId: string
-  platformId?: 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'gemini-web' | 'orca'
+  platformId?: 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'gemini-web' | 'orca' | 'today'
   partition: string
   transportProtocol: string
   credentialIsolation: string
@@ -1570,7 +1581,7 @@ export interface SecurityVaultStatus {
 
 export interface VaultStatusRequest {
   accountId?: string
-  platformId?: 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'gemini-web' | 'orca'
+  platformId?: 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'gemini-web' | 'orca' | 'today'
 }
 
 export const CUE_CHANNELS = {
