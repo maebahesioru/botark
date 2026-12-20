@@ -38,12 +38,19 @@ enum class PlatformId(
     @SerialName("orca")
     ORCA("orca", "Orca", "Orca"),
 
+    /** DeepSeek Harness (`ds-bot`), emitted by BotArk Desktop mobile snapshots (no standalone web login). */
     @SerialName("ds-bot")
     DS_BOT("ds-bot", "Deepseek Harness", "DSH"),
 
+    /** Today (`today`), emitted by BotArk Desktop v0.23+ mobile snapshots. */
     @SerialName("today")
     TODAY("today", "Today", "Today"),
 
+    /**
+     * Gemini / Gemini Web (`gemini`, `gemini-web`): desktop snapshots omit these
+     * from companion sync today, but standalone web login and forward-compatible
+     * snapshot decoding still need the wire IDs.
+     */
     @SerialName("gemini")
     GEMINI("gemini", "Gemini", "Gemini"),
 

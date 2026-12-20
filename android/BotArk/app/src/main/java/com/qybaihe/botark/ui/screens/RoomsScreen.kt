@@ -385,7 +385,7 @@ private fun RoomListCard(room: SyncedRoom, onClick: () -> Unit) {
         } else {
             val last = room.messages.lastOrNull()
             val preview = when {
-                !room.error.isNullOrEmpty() -> room.error!!
+                !room.error.isNullOrEmpty() -> tr(room.error!!)
                 last != null && last.text.isNotEmpty() -> {
                     val clean = last.text.replace("**", "").replace("`", "").replace("\n", " ")
                     if (last.isUser) clean else "${last.author}: $clean"
@@ -562,7 +562,7 @@ fun RoomChatScreen(
 
         if (!room.error.isNullOrEmpty()) {
             Text(
-                text = room.error!!,
+                text = tr(room.error!!),
                 fontSize = 11.sp,
                 fontFamily = ArkSansFamily,
                 color = palette.rose,
@@ -776,7 +776,7 @@ fun RoomChatScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(member.name, fontSize = 13.5.sp, fontFamily = ArkSansFamily, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                             Text(
-                                text = member.detail ?: roomMemberStateLabel(member.state),
+                                text = member.detail?.let { tr(it) } ?: roomMemberStateLabel(member.state),
                                 fontSize = 11.5.sp,
                                 fontFamily = ArkSansFamily,
                                 color = palette.textSecondary,
@@ -1082,7 +1082,7 @@ private fun RoomMessageRow(message: SyncedRoomMessage, members: List<SyncedRoomM
                 )
             }
             if (!message.error.isNullOrEmpty()) {
-                Text(message.error!!, fontSize = 11.sp, fontFamily = ArkSansFamily, color = palette.rose)
+                Text(tr(message.error!!), fontSize = 11.sp, fontFamily = ArkSansFamily, color = palette.rose)
             } else if (message.isUser && message.delivery == "sending") {
                 Text(tr("发送中"), fontSize = 10.sp, fontFamily = ArkMonoFamily, color = palette.textTertiary)
             }

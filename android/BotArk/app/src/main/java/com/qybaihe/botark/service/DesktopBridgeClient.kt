@@ -181,7 +181,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
             val parsed = runCatching { json.decodeFromString<PairApiResponse>(raw) }.getOrNull()
                 ?: throw DesktopBridgeException(tr("电脑端返回数据无效（HTTP ${resp.code}）"))
             if (!resp.isSuccessful || !parsed.ok || parsed.deviceId.isNullOrBlank() || parsed.deviceToken.isNullOrBlank()) {
-                throw DesktopBridgeException(parsed.message ?: tr("配对失败（HTTP ${resp.code}）"))
+                throw DesktopBridgeException(parsed.message?.let { tr(it) } ?: tr("配对失败（HTTP ${resp.code}）"))
             }
             parsed
         }
@@ -286,7 +286,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
                 json.decodeFromString<CreateRoomApiResponse>(resp.body?.string().orEmpty())
             }.getOrNull()
             if (!resp.isSuccessful || payload == null || !payload.ok || payload.roomId.isNullOrBlank()) {
-                throw DesktopBridgeException(payload?.message ?: tr("创建协作群失败（HTTP ${resp.code}）"))
+                throw DesktopBridgeException(payload?.message?.let { tr(it) } ?: tr("创建协作群失败（HTTP ${resp.code}）"))
             }
             payload
         }
@@ -354,7 +354,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
             val payload = runCatching {
                 json.decodeFromString<DesktopCommandResponse>(resp.body?.string().orEmpty())
             }.getOrNull()
-            if (!resp.isSuccessful) throw DesktopBridgeException(payload?.message ?: "$failure（HTTP ${resp.code}）")
+            if (!resp.isSuccessful) throw DesktopBridgeException(payload?.message?.let { tr(it) } ?: "$failure（HTTP ${resp.code}）")
             payload
         }
     }

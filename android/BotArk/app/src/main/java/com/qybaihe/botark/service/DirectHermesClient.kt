@@ -271,7 +271,7 @@ class DirectHermesClient {
                         }
                     }
                     "error" -> {
-                        throw Exception(obj["message"]?.jsonPrimitive?.contentOrNull ?: tr("Hermes 运行出错"))
+                        throw Exception(obj["message"]?.jsonPrimitive?.contentOrNull?.let { tr(it) } ?: tr("Hermes 运行出错"))
                     }
                 }
             }

@@ -264,8 +264,8 @@ class DesktopBridgeClientTest {
     }
 
     private fun bridgeResponding(
-        status: (Request) -> Int,
-        responseBody: (Request) -> String = { "" }
+        responseBody: (Request) -> String = { "" },
+        status: (Request) -> Int
     ) = DesktopBridgeClient(
         OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()

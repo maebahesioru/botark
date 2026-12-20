@@ -768,7 +768,7 @@ private fun MessageBubbleRow(
             }
 
             if (!message.error.isNullOrEmpty()) {
-                Text(text = message.error, fontSize = 11.sp, color = palette.rose)
+                Text(text = tr(message.error!!), fontSize = 11.sp, color = palette.rose)
             } else if (message.isUser && message.delivery == "sending") {
                 Text(tr("发送中"), fontSize = 10.sp, fontFamily = ArkMonoFamily, color = palette.textTertiary)
             }
@@ -1060,7 +1060,7 @@ private fun InlineApprovalCard(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(Icons.Rounded.Shield, contentDescription = null, tint = palette.amber, modifier = Modifier.size(14.dp))
             Text(
-                text = item.approval.title,
+                text = tr(item.approval.title),
                 fontSize = 12.5.sp,
                 fontFamily = ArkSansFamily,
                 fontWeight = FontWeight.SemiBold,
@@ -1071,7 +1071,7 @@ private fun InlineApprovalCard(
         }
         if (!item.approval.detail.isNullOrBlank()) {
             Text(
-                text = item.approval.detail,
+                text = tr(item.approval.detail!!),
                 fontSize = 10.5.sp,
                 lineHeight = 15.sp,
                 fontFamily = ArkMonoFamily,

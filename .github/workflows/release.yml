@@ -25,6 +25,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - name: Tag must match package.json version
         run: |
           version="v$(node -p "require('./package.json').version")"
@@ -32,6 +35,31 @@ jobs:
             echo "::error::tag $TAG does not match package.json $version"
             exit 1
           fi
+      - name: Derive Android version from package.json
+        id: android_version
+        run: node scripts/android-version.mjs >> "$GITHUB_OUTPUT"
+      - name: Verify Android version metadata
+        env:
+          ANDROID_VERSION_NAME: ${{ steps.android_version.outputs.version_name }}
+          ANDROID_VERSION_CODE: ${{ steps.android_version.outputs.version_code }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "$ANDROID_VERSION_NAME" != "$version" ]; then
+            echo "::error::derived Android versionName '$ANDROID_VERSION_NAME' does not match package.json '$version'"
+            exit 1
+          fi
+          case "$ANDROID_VERSION_CODE" in
+            ''|*[!0-9]*)
+              echo "::error::derived Android versionCode '$ANDROID_VERSION_CODE' is not a positive integer"
+              exit 1
+              ;;
+          esac
+          if grep -Eq 'versionCode[[:space:]]*=[[:space:]]*[0-9]' android/BotArk/app/build.gradle.kts ||
+             grep -Eq 'versionName[[:space:]]*=[[:space:]]*"' android/BotArk/app/build.gradle.kts; then
+            echo "::error::android/BotArk/app/build.gradle.kts hardcodes versionCode/versionName; derive them from package.json"
+            exit 1
+          fi
+          echo "Android versionName=$ANDROID_VERSION_NAME versionCode=$ANDROID_VERSION_CODE"
       - name: Create draft release (idempotent)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,36 +144,142 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Build Android APK
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK packages
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Derive Android version from package.json
+        id: version
+        run: node scripts/android-version.mjs >> "$GITHUB_OUTPUT"
+      - name: Verify Gradle version derivation
         working-directory: android/BotArk
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --no-daemon
+          GRADLE_VERSION="$(./gradlew -q :app:printAndroidVersion --no-daemon)"
+          echo "$GRADLE_VERSION"
+          grep -qx "versionName=${{ steps.version.outputs.version_name }}" <<<"$GRADLE_VERSION"
+          grep -qx "versionCode=${{ steps.version.outputs.version_code }}" <<<"$GRADLE_VERSION"
+      - name: Require Android upload keystore secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name GitHub Actions secret is missing; see android/BotArk/README.md for upload-keystore setup"
+              missing=1
+            fi
+          done
+          [ "$missing" = 0 ] || exit 1
+      - name: Decode upload keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          KEYSTORE="$RUNNER_TEMP/botark-upload.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+      - name: Test and build signed release APK
+        working-directory: android/BotArk
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon \
+            -PbotarkVersionName="${{ steps.version.outputs.version_name }}" \
+            -PbotarkVersionCode="${{ steps.version.outputs.version_code }}"
+      - name: Verify release APK (signed, non-debuggable, versioned)
+        working-directory: android/BotArk
+        env:
+          EXPECTED_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          EXPECTED_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          if [ ! -f "$APK" ]; then
+            echo "::error::$APK is missing; refusing to upload an unsigned or debug APK"
+            find app/build/outputs/apk -maxdepth 3 -type f -print 2>/dev/null || true
+            exit 1
+          fi
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          if "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | grep -q "CN=Android Debug"; then
+            echo "::error::Release APK is signed with the ephemeral Android debug key"
+            exit 1
+          fi
+          BADGING="$("$BUILD_TOOLS/aapt" dump badging "$APK")"
+          grep -E "^package:|application-debuggable" <<<"$BADGING" || true
+          if grep -q "application-debuggable" <<<"$BADGING"; then
+            echo "::error::Release APK has android:debuggable=true"
+            exit 1
+          fi
+          grep -q "versionCode='${EXPECTED_VERSION_CODE}'" <<<"$BADGING" || {
+            echo "::error::APK versionCode does not match ${EXPECTED_VERSION_CODE}"
+            exit 1
+          }
+          grep -q "versionName='${EXPECTED_VERSION_NAME}'" <<<"$BADGING" || {
+            echo "::error::APK versionName does not match ${EXPECTED_VERSION_NAME}"
+            exit 1
+          }
+          grep -q "name='com.qybaihe.botark'" <<<"$BADGING" || {
+            echo "::error::APK package id is not com.qybaihe.botark"
+            exit 1
+          }
       - name: Upload APK to the draft release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version_name }}
         run: |
-          VERSION="$(node -p "require('./package.json').version")"
-          cp android/BotArk/app/build/outputs/apk/debug/app-debug.apk "BotArk-${VERSION}-android.apk"
-          gh release upload "$TAG" "BotArk-${VERSION}-android.apk" --repo "$GITHUB_REPOSITORY" --clobber
+          set -euo pipefail
+          ASSET="BotArk-${VERSION}-android.apk"
+          cp android/BotArk/app/build/outputs/apk/release/app-release.apk "$ASSET"
+          gh release upload "$TAG" "$ASSET" --repo "$GITHUB_REPOSITORY" --clobber
+          assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          echo "$assets"
+          if ! grep -Eq "^BotArk-${VERSION}-android\.apk$" <<<"$assets"; then
+            echo "::error::uploaded asset $ASSET was not found on release $TAG"
+            exit 1
+          fi
+      - name: Remove decoded upload keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/botark-upload.keystore"
 
   publish:
     needs: [build, android]
+    # Publish desktop downloads even if the Android job fails so installers are
+    # never stranded in a draft; the Android APK is still required when the
+    # Android job succeeds.
+    if: ${{ always() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Check every platform uploaded, then publish
         env:
           GH_TOKEN: ${{ github.token }}
+          ANDROID_RESULT: ${{ needs.android.result }}
         run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
           assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
           echo "$assets"
           missing=0
-          for pattern in 'latest-mac\.yml' 'latest\.yml' 'arm64\.dmg$' 'x64\.dmg$' 'arm64\.zip$' 'x64\.zip$' '\.exe$' '\.AppImage$' '\.deb$' '^latest-linux\.yml$' '-android\.apk$'; do
+          for pattern in 'latest-mac\.yml' 'latest\.yml' 'arm64\.dmg$' 'x64\.dmg$' 'arm64\.zip$' 'x64\.zip$' '\.exe$' '\.AppImage$' '\.deb$' '^latest-linux\.yml$'; do
             if ! grep -Eq "$pattern" <<<"$assets"; then
               echo "::error::missing asset matching $pattern"
               missing=1
             fi
           done
+          if [ "$ANDROID_RESULT" = "success" ]; then
+            if ! grep -Eq "^BotArk-${VERSION}-android\.apk$" <<<"$assets"; then
+              echo "::error::missing signed Android APK asset matching ^BotArk-${VERSION}-android\.apk$"
+              missing=1
+            fi
+          else
+            echo "::warning::android job result was '$ANDROID_RESULT'; publishing desktop downloads without an Android APK instead of stranding the draft"
+          fi
           [ "$missing" = 0 ] || exit 1
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
