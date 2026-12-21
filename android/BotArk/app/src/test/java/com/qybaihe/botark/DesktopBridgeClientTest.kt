@@ -49,6 +49,16 @@ class DesktopBridgeClientTest {
             "http://127.0.0.1:19472/api/mobile/v1/decisions/hermes:acc_1:req%2F1/decide",
             bridge.decisionUrl(desktop, "hermes:acc_1:req/1")
         )
+        // The scheme is never guessed from the port number: even 443/8443
+        // stay plain http/ws until pairing carries an explicit scheme.
+        assertEquals(
+            "http://127.0.0.1:443/api/mobile/v1/pair?$expectedCaps",
+            bridge.pairUrl("127.0.0.1", 443)
+        )
+        assertTrue(
+            bridge.webSocketUrl(desktop.copy(port = 8443))
+                .startsWith("ws://127.0.0.1:8443/")
+        )
     }
 
     private val commands = mutableListOf<Request>()

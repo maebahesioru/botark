@@ -790,7 +790,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
             pendingDecisionIds.remove(decision.id)
             _uiState.update {
                 it.copy(
-                    decisionFeedback = it.decisionFeedback + (decision.id to DecisionCardFeedback.Failed("请连接电脑端 BotArk 后处理决策"))
+                    decisionFeedback = it.decisionFeedback + (decision.id to DecisionCardFeedback.Failed(tr("请连接电脑端 BotArk 后处理决策")))
                 )
             }
             return
@@ -817,7 +817,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val message = e.message ?: "决策提交失败"
+                val message = e.message ?: tr("决策提交失败")
                 val lowered = message.lowercase()
                 when {
                     lowered.contains("expired") || lowered.contains("过期") -> {

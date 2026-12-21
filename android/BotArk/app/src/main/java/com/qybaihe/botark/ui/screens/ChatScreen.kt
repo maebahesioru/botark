@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.qybaihe.botark.model.AttachmentTooLargeException
 import com.qybaihe.botark.model.ConnectionStatus
 import com.qybaihe.botark.model.MobileOutboundAttachment
 import com.qybaihe.botark.model.PendingApprovalItem
@@ -92,6 +93,9 @@ import com.qybaihe.botark.model.SyncedBot
 import com.qybaihe.botark.model.SyncedMediaPart
 import com.qybaihe.botark.model.SyncedMessage
 import com.qybaihe.botark.model.SyncedToolCall
+import com.qybaihe.botark.model.normalizeAttachmentMime
+import com.qybaihe.botark.model.readBytesCapped
+import com.qybaihe.botark.model.sanitizeAttachmentName
 import com.qybaihe.botark.ui.components.renderMarkdown
 import com.qybaihe.botark.ui.components.BotAvatar
 import com.qybaihe.botark.ui.components.PlatformBadgePill
@@ -109,9 +113,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Locale
 import kotlin.math.max
 
 private const val MAX_VIDEO_ATTACHMENT_BYTES = 8L * 1024L * 1024L
+
+// Raw image bytes are downscaled/re-encoded before sending, so they get a
+// larger (but still bounded) cap than the final attachment limit.
+private const val MAX_IMAGE_RAW_BYTES = 32L * 1024L * 1024L
 
 @Composable
 fun ChatScreen(
@@ -439,8 +448,8 @@ fun ChatScreen(
                     .clickable(enabled = canSend) {
                         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ja-JP")
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, tr("音声入力"))
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, tr("语音输入"))
                         }
                         runCatching { voiceLauncher.launch(intent) }
                             .onFailure { attachError = it.message }
@@ -448,7 +457,7 @@ fun ChatScreen(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Mic,
-                    contentDescription = tr("音声入力"),
+                    contentDescription = tr("语音输入"),
                     tint = if (canSend) palette.textPrimary else palette.textTertiary,
                     modifier = Modifier.size(15.dp)
                 )
@@ -853,17 +862,46 @@ private fun MediaCardPill(
 
 private const val MAX_FILE_ATTACHMENT_BYTES = 8L * 1024L * 1024L
 
+/**
+ * Streams [uri] into memory with a hard [maxBytes] cap (aborting as soon as
+ * the cap is exceeded), instead of an unbounded `readBytes()` before the
+ * size check.
+ */
+private fun readUriCapped(
+    cr: ContentResolver,
+    uri: Uri,
+    maxBytes: Long,
+    unreadableMessage: String,
+    tooLargeMessage: String
+): ByteArray {
+    val stream = cr.openInputStream(uri)
+        ?: throw IllegalArgumentException(unreadableMessage)
+    return stream.use {
+        try {
+            readBytesCapped(it, maxBytes)
+        } catch (e: AttachmentTooLargeException) {
+            throw IllegalArgumentException(tooLargeMessage)
+        }
+    }
+}
+
 private fun encodeFileUri(context: Context, uri: Uri): Result<MobileOutboundAttachment> = runCatching {
     val cr = context.contentResolver
-    val mime = cr.getType(uri)?.lowercase()?.trim().orEmpty().ifBlank { "application/octet-stream" }
+    // The picker allows */*, so validate the concrete type here: wildcards
+    // and malformed provider values are rejected, never forwarded as-is.
+    val mime = normalizeAttachmentMime(cr.getType(uri))
+        ?: throw IllegalArgumentException(tr("不支持的文件类型"))
     val (rawName, rawSize) = queryDisplayMeta(cr, uri)
     if (rawSize > MAX_FILE_ATTACHMENT_BYTES) throw IllegalArgumentException(tr("文件超过 8MB 限制"))
-    val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
-        ?: throw IllegalArgumentException(tr("无法读取文件"))
-    if (bytes.size > MAX_FILE_ATTACHMENT_BYTES) throw IllegalArgumentException(tr("文件超过 8MB 限制"))
+    val bytes = readUriCapped(
+        cr, uri, MAX_FILE_ATTACHMENT_BYTES,
+        unreadableMessage = tr("无法读取文件"),
+        tooLargeMessage = tr("文件超过 8MB 限制")
+    )
+    if (bytes.isEmpty()) throw IllegalArgumentException(tr("文件为空，无法发送"))
     val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
     MobileOutboundAttachment(
-        name = rawName ?: "file_${System.currentTimeMillis()}",
+        name = sanitizeAttachmentName(rawName, "file_${System.currentTimeMillis()}"),
         mimeType = mime,
         dataUrl = "data:$mime;base64,$b64",
         size = bytes.size.toLong()
@@ -872,21 +910,22 @@ private fun encodeFileUri(context: Context, uri: Uri): Result<MobileOutboundAtta
 
 private fun encodeVisualUri(context: Context, uri: Uri): Result<MobileOutboundAttachment> = runCatching {
     val cr = context.contentResolver
-    val mime = cr.getType(uri)?.lowercase()?.trim().orEmpty().ifBlank { "image/jpeg" }
+    val mime = normalizeAttachmentMime(cr.getType(uri)) ?: "image/jpeg"
     val (rawName, rawSize) = queryDisplayMeta(cr, uri)
 
     if (mime.startsWith("video/")) {
         if (rawSize > MAX_VIDEO_ATTACHMENT_BYTES) {
             throw IllegalArgumentException(tr("视频超过 8MB 限制，请裁剪后再发"))
         }
-        val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IllegalArgumentException(tr("无法读取视频文件"))
-        if (bytes.size > MAX_VIDEO_ATTACHMENT_BYTES) {
-            throw IllegalArgumentException(tr("视频超过 8MB 限制，请裁剪后再发"))
-        }
+        val bytes = readUriCapped(
+            cr, uri, MAX_VIDEO_ATTACHMENT_BYTES,
+            unreadableMessage = tr("无法读取视频文件"),
+            tooLargeMessage = tr("视频超过 8MB 限制，请裁剪后再发")
+        )
+        if (bytes.isEmpty()) throw IllegalArgumentException(tr("文件为空，无法发送"))
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
         val ext = mime.substringAfter('/').substringBefore(';').ifBlank { "mp4" }
-        val finalName = rawName ?: "video_${System.currentTimeMillis()}.$ext"
+        val finalName = sanitizeAttachmentName(rawName, "video_${System.currentTimeMillis()}.$ext")
         return@runCatching MobileOutboundAttachment(
             name = finalName,
             mimeType = mime,
@@ -895,8 +934,11 @@ private fun encodeVisualUri(context: Context, uri: Uri): Result<MobileOutboundAt
         )
     }
 
-    val rawBytes = cr.openInputStream(uri)?.use { it.readBytes() }
-        ?: throw IllegalArgumentException(tr("无法读取图片文件"))
+    val rawBytes = readUriCapped(
+        cr, uri, MAX_IMAGE_RAW_BYTES,
+        unreadableMessage = tr("无法读取图片文件"),
+        tooLargeMessage = tr("图片超过 32MB 限制")
+    )
     val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
         ?: throw IllegalArgumentException(tr("不支持的图片格式"))
 

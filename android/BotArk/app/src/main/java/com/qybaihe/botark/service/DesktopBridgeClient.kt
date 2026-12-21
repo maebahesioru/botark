@@ -109,7 +109,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         val deferred = candidates.map { host ->
             async(Dispatchers.IO) {
                 val req = Request.Builder()
-                    .url("${httpScheme(port)}://$host:$port/api/mobile/v1/ping")
+                    .url("http://$host:$port/api/mobile/v1/ping")
                     .get()
                     .build()
                 runCatching {
@@ -125,23 +125,21 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         deferred.awaitAll().firstOrNull { it != null }
     }
 
-    private fun isFunnelPort(port: Int): Boolean = port == 443 || port == 8443 || port == 10000
-
-    internal fun httpScheme(port: Int): String = if (isFunnelPort(port)) "https" else "http"
-
-    internal fun wsScheme(port: Int): String = if (isFunnelPort(port)) "wss" else "ws"
+    // NOTE: the bridge scheme is intentionally always plain http/ws here.
+    // Guessing TLS from the port number was removed at maintainer request;
+    // an explicit scheme from pairing will land in a dedicated PR.
 
     internal fun pairUrl(host: String, port: Int): String =
-        "${httpScheme(port)}://$host:$port/api/mobile/v1/pair?$CAPS_QUERY"
+        "http://$host:$port/api/mobile/v1/pair?$CAPS_QUERY"
 
     internal fun snapshotUrl(desktop: PairedDesktopInfo): String =
-        "${httpScheme(desktop.port)}://${desktop.activeHost}:${desktop.port}/api/mobile/v1/snapshot?$CAPS_QUERY"
+        "http://${desktop.activeHost}:${desktop.port}/api/mobile/v1/snapshot?$CAPS_QUERY"
 
     internal fun webSocketUrl(desktop: PairedDesktopInfo): String =
-        "${wsScheme(desktop.port)}://${desktop.activeHost}:${desktop.port}/api/mobile/v1/ws?token=${desktop.deviceToken}&$CAPS_QUERY"
+        "ws://${desktop.activeHost}:${desktop.port}/api/mobile/v1/ws?token=${desktop.deviceToken}&$CAPS_QUERY"
 
     internal fun createRoomUrl(desktop: PairedDesktopInfo): String =
-        "${httpScheme(desktop.port)}://${desktop.activeHost}:${desktop.port}/api/mobile/v1/rooms"
+        "http://${desktop.activeHost}:${desktop.port}/api/mobile/v1/rooms"
 
     internal fun decisionUrl(desktop: PairedDesktopInfo, decisionId: String): String =
         HttpUrl.Builder()
@@ -320,12 +318,12 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
             .post(body)
             .build()
         client.newCall(req).execute().use { resp ->
-            if (resp.code == 401) throw DesktopBridgeException("设备授权已失效，请重新扫码", unauthorized = true)
+            if (resp.code == 401) throw DesktopBridgeException(tr("设备授权已失效，请重新扫码"), unauthorized = true)
             val payload = runCatching {
                 json.decodeFromString<DecideDecisionApiResponse>(resp.body?.string().orEmpty())
             }.getOrNull()
             if (!resp.isSuccessful || payload == null || !payload.ok) {
-                throw DesktopBridgeException(payload?.message ?: "决策提交失败（HTTP ${resp.code}）")
+                throw DesktopBridgeException(payload?.message ?: tr("决策提交失败（HTTP ${resp.code}）"))
             }
             payload
         }
@@ -338,7 +336,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         body: RequestBody = ByteArray(0).toRequestBody()
     ) = withContext(Dispatchers.IO) {
         val url = HttpUrl.Builder()
-            .scheme(httpScheme(desktop.port))
+            .scheme("http")
             .host(desktop.activeHost)
             .port(desktop.port)
             .addPathSegments("api/mobile/v1")

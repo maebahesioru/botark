@@ -305,15 +305,22 @@ class SyncProtocolTest {
 
     @Test
     fun roomEligibilityAndValidationFollowDesktopRules() {
+        // Mirrors desktop supportsCollabRooms: Orca and Today are 1-1 only.
         PlatformId.entries.forEach { platform ->
-            assertEquals(platform != PlatformId.ORCA, platform.supportsCollabRooms)
+            assertEquals(
+                platform != PlatformId.ORCA && platform != PlatformId.TODAY,
+                platform.supportsCollabRooms
+            )
         }
+        // Matches desktop MOBILE_ROOM_MAX_MEMBERS.
+        assertEquals(6, CreateRoomRequest.MAX_MEMBERS)
 
         val snapshot = WorkspaceSnapshot(
             bots = listOf(
                 SyncedBot("bot_grok", PlatformId.GROK, "Grok", activeAccountId = "acc_grok"),
                 SyncedBot("bot_muse", PlatformId.META_MUSE, "Muse", activeAccountId = "acc_muse"),
                 SyncedBot("bot_orca", PlatformId.ORCA, "Orcy", activeAccountId = "acc_orca"),
+                SyncedBot("bot_today", PlatformId.TODAY, "Today", activeAccountId = "acc_today"),
                 SyncedBot("bot_hark", PlatformId.HARK, "Hark Offline", activeAccountId = "acc_hark"),
                 SyncedBot("bot_and_local", PlatformId.GROK, "Local Web", activeAccountId = "acc_grok", standaloneUrl = "https://grok.com")
             ),
@@ -321,6 +328,7 @@ class SyncProtocolTest {
                 "acc_grok" to SyncedAccount("acc_grok", PlatformId.GROK, status = ConnectionStatus.ONLINE),
                 "acc_muse" to SyncedAccount("acc_muse", PlatformId.META_MUSE, status = ConnectionStatus.BUSY),
                 "acc_orca" to SyncedAccount("acc_orca", PlatformId.ORCA, status = ConnectionStatus.ONLINE),
+                "acc_today" to SyncedAccount("acc_today", PlatformId.TODAY, status = ConnectionStatus.ONLINE),
                 "acc_hark" to SyncedAccount("acc_hark", PlatformId.HARK, status = ConnectionStatus.OFFLINE)
             )
         )
@@ -344,7 +352,8 @@ class SyncProtocolTest {
         assertTrue(withDirectCred.eligibleRoomBots.isEmpty())
 
         assertNotNull(BotArkUiState.validateRoomCreation("", "", listOf("b1"), 8))
-        assertNotNull(BotArkUiState.validateRoomCreation("", "", listOf("b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9", "b10", "b11", "b12", "b13"), 8))
+        assertNotNull(BotArkUiState.validateRoomCreation("", "", listOf("b1", "b2", "b3", "b4", "b5", "b6", "b7"), 8))
+        assertNull(BotArkUiState.validateRoomCreation("", "", listOf("b1", "b2", "b3", "b4", "b5", "b6"), 8))
         assertNotNull(BotArkUiState.validateRoomCreation("", "", listOf("b1", "b1"), 8))
         assertNotNull(BotArkUiState.validateRoomCreation("a".repeat(121), "", listOf("b1", "b2"), 8))
         assertNotNull(BotArkUiState.validateRoomCreation("", "g".repeat(8001), listOf("b1", "b2"), 8))

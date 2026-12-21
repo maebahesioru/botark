@@ -60,8 +60,10 @@ enum class PlatformId(
     val supportsQuickNewSession: Boolean
         get() = this == META_MUSE || this == GROK || this == HERMES || this == ANTIGRAVITY
 
+    // Mirrors desktop supportsCollabRooms (src/renderer/src/rooms/model.ts):
+    // Orca and Today are 1-1 only and cannot join collaboration rooms.
     val supportsCollabRooms: Boolean
-        get() = this != ORCA
+        get() = this != ORCA && this != TODAY
 
     val defaultHomeUrl: String
         get() = when (this) {
@@ -242,7 +244,7 @@ data class SyncedDecisionOption(
     val displayLabel: String
         get() {
             val kind = decision ?: id
-            return when (kind) {
+            return tr(when (kind) {
                 "allow_once", "approve" -> if (label != "Allow once") label else "允许一次"
                 "allow_session" -> if (label != "Allow for this task") label else "本次任务允许"
                 "allow_always" -> when {
@@ -260,7 +262,7 @@ data class SyncedDecisionOption(
                 "confirm" -> if (label != "Confirm") label else "确认"
                 "cancel" -> if (label != "Cancel") label else "取消"
                 else -> label
-            }
+            })
         }
 }
 
@@ -455,7 +457,8 @@ data class CreateRoomRequest(
         const val MODE_AUTO = "auto"
         const val MODE_MANUAL = "manual"
         const val MIN_MEMBERS = 2
-        const val MAX_MEMBERS = 12
+        // Matches desktop MOBILE_ROOM_MAX_MEMBERS (src/shared/mobileSync.ts).
+        const val MAX_MEMBERS = 6
         const val MIN_TURN_LIMIT = 1
         const val MAX_TURN_LIMIT = 24
         const val DEFAULT_TURN_LIMIT = 8
