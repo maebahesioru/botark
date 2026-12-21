@@ -37,8 +37,8 @@ private val MIME_TYPE_REGEX =
 
 /**
  * Normalizes a provider-reported MIME type for an outbound attachment.
- * Returns null for missing/malformed values (including wildcards such as
- * `*/*`) so callers can reject the attachment instead of forwarding an
+ * Returns null for missing/malformed values (including wildcard types)
+ * so callers can reject the attachment instead of forwarding an
  * unvalidated type to the desktop.
  */
 fun normalizeAttachmentMime(raw: String?): String? {

@@ -28,7 +28,7 @@ class AttachmentEncodingTest {
         override fun read(b: ByteArray, off: Int, len: Int): Int {
             if (consumed >= size) return -1
             val n = minOf(len.toLong(), size - consumed).toInt()
-            b.fill(0x61, off, off + n)
+            b.fill(0x61.toByte(), off, off + n)
             consumed += n
             return n
         }
