@@ -775,7 +775,17 @@ type RoomIncomingReply = Pick<IncomingMessage, 'text' | 'media' | 'agentId' | 's
 
 function collectRoomReply(incoming: Iterable<RoomIncomingReply>, member: RoomMember, sessionId?: string) {
   const messages = [...incoming]
-  const text = messages.filter((m) => m.text.trim()).map((m) => m.text).join('\n\n')
+  const rawText = messages.filter((m) => m.text.trim()).map((m) => m.text).join('\n\n')
+  // Strip protocol-only event markers (e.g. <event-ref task_id=... event_id=... />) from displayed replies.
+  const withoutEventRefs = rawText.replace(/<event-ref\b[^>]*\/?>/gi, '')
+  const withoutElicitations = withoutEventRefs.replace(
+    /<ElicitationsGroup\b[^>]*?message="([^"]*)"[^>]*>([\s\S]*?)<\/ElicitationsGroup>/gi,
+    (_match, message: string, body: string) => {
+      const labels = [...body.matchAll(/label="([^"]*)"/gi)].map((m) => `- ${m[1]}`)
+      return `\n${message}${labels.length ? '\n' + labels.join('\n') : ''}\n`
+    }
+  ).replace(/<\/?ElicitationsGroup\b[^>]*>/gi, '').replace(/<Elicitation\b[^>]*\/?>/gi, '')
+  const text = withoutElicitations.replace(/\n{3,}/g, '\n\n').trim()
   const media = [...new Map(messages.flatMap((m) => (m.media ?? []).map((part) => [part.path, part] as const))).values()]
   const sourceMessage = messages.find((m) => m.media?.length ||
     (member.platform === 'grok' && /grok(?:att|store|doc):\/\//i.test(m.text)))

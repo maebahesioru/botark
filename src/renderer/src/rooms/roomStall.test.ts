@@ -251,7 +251,27 @@ describe('collaboration room failure and stall recovery (#128)', () => {
 
     await submitBrief('room-stall', '@Alpha 你们能做什么')
     expect(connect).toHaveBeenCalledExactlyOnceWith('acc_hark-a')
-    expect(useRooms.getState().rooms[0]?.messages.at(-1)).toMatchObject({ author: 'Alpha', text: ' recovered ' })
+    expect(useRooms.getState().rooms[0]?.messages.at(-1)).toMatchObject({ author: 'Alpha', text: 'recovered' })
+  })
+
+  it('strips protocol-only tags from displayed room replies', async () => {
+    const send = vi.fn(async (msg: OutgoingMessage, emit: (m: IncomingMessage) => void) => {
+      emit({
+        id: 'r1', conversationId: msg.conversationId, accountId: msg.accountId,
+        text: 'Done.<event-ref task_id="t1" event_id="e1" />\n<ElicitationsGroup message="Choose one"><Elicitation label="Alpha"/><Elicitation label="Beta"/></ElicitationsGroup>',
+        createdAt: 1
+      })
+    })
+    setupRoom({
+      roster: [harkMember('hark-a', 'Alpha'), harkMember('hark-b', 'Beta')],
+      sendMessage: async (msg, emit) => { await send(msg, emit) }
+    })
+
+    await submitBrief('room-stall', '@Alpha 你们能做什么')
+    expect(useRooms.getState().rooms[0]?.messages.at(-1)).toMatchObject({
+      author: 'Alpha',
+      text: 'Done.\n\nChoose one\n- Alpha\n- Beta'
+    })
   })
 
   it('posts a visible notice when the coordinator fails and closes stranded worker tasks', async () => {

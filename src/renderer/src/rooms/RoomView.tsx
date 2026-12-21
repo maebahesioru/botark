@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Paperclip,
   Pin,
   PinOff,
   Plus,
@@ -711,6 +712,24 @@ export function RoomView({ id }: { id: string }) {
 
   const [text, setText] = useState('')
   const [references, setReferences] = useState<RoomReference[]>([])
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const onPickFiles = async (files: FileList | null): Promise<void> => {
+    if (!files) return
+    const added: RoomReference[] = []
+    for (const file of Array.from(files).slice(0, 8)) {
+      if (file.size > 200_000) continue
+      const content = await file.text().catch(() => '')
+      if (!content.trim()) continue
+      added.push({ label: file.name, text: content.slice(0, 100_000) })
+    }
+    if (added.length) {
+      setReferences((prev) => [...prev, ...added].slice(0, 12))
+      requestAnimationFrame(() => {
+        resize()
+        textareaRef.current?.focus()
+      })
+    }
+  }
   const [multiline, setMultiline] = useState(false)
   const [mentionCursor, setMentionCursor] = useState(0)
   const transcriptRef = useRef<HTMLDivElement>(null)
@@ -1105,6 +1124,21 @@ export function RoomView({ id }: { id: string }) {
               } />
             )}
             <div className="flex items-end gap-0.5">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept=".txt,.md,.markdown,.json,.csv,.tsv,.log,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.yml,.yaml,.toml,text/plain"
+                className="hidden"
+                onChange={(e) => { void onPickFiles(e.target.files); e.target.value = '' }}
+              />
+              <IconButton
+                label={desktopCopy("添加文本附件", "Attach text files")}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Paperclip className="size-4" />
+              </IconButton>
+
               <IconButton
                 label={desktopCopy("提及成员 (@)", "Mention members (@)")}
                 onClick={() => {
