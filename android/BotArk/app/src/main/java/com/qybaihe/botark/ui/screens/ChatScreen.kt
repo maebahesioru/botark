@@ -93,6 +93,7 @@ import com.qybaihe.botark.model.SyncedBot
 import com.qybaihe.botark.model.SyncedMediaPart
 import com.qybaihe.botark.model.SyncedMessage
 import com.qybaihe.botark.model.SyncedToolCall
+import com.qybaihe.botark.model.imageAttachmentName
 import com.qybaihe.botark.model.normalizeAttachmentMime
 import com.qybaihe.botark.model.readBytesCapped
 import com.qybaihe.botark.model.sanitizeAttachmentName
@@ -969,9 +970,9 @@ private fun encodeVisualUri(context: Context, uri: Uri): Result<MobileOutboundAt
 
     val encodedBytes = out.toByteArray()
     val b64 = Base64.encodeToString(encodedBytes, Base64.NO_WRAP)
-    val baseName = rawName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "photo_${System.currentTimeMillis()}"
+    val finalName = imageAttachmentName(rawName, outExt, "photo_${System.currentTimeMillis()}")
     MobileOutboundAttachment(
-        name = "$baseName.$outExt",
+        name = finalName,
         mimeType = outMime,
         dataUrl = "data:$outMime;base64,$b64",
         size = encodedBytes.size.toLong()

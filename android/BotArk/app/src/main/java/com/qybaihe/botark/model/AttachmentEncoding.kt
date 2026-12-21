@@ -61,3 +61,23 @@ fun sanitizeAttachmentName(raw: String?, fallback: String): String {
         .trim()
     return base.ifBlank { fallback }
 }
+
+/**
+ * Builds a sanitized outbound image filename ending in the encoded [outExt]
+ * (picker items may be transcoded, e.g. HEIC/WebP to `jpg`). Strips path
+ * segments before dropping the source extension so provider names like
+ * `../../photo.heic` cannot leak directory components.
+ */
+fun imageAttachmentName(raw: String?, outExt: String, fallbackBase: String): String {
+    val stem = raw
+        ?.substringAfterLast('/')
+        ?.substringAfterLast('\\')
+        ?.substringBeforeLast('.')
+    val maxStemLength = (128 - outExt.length - 1).coerceAtLeast(1)
+    val base = sanitizeAttachmentName(stem, fallbackBase)
+        .take(maxStemLength)
+        .trim()
+        .trim('.')
+        .ifBlank { fallbackBase }
+    return "$base.$outExt"
+}

@@ -235,7 +235,6 @@ object UiText {
         Regex("^(.+?) 进行中 · (.+?) 已完成$") to "$1 進行中 · $2 完了",
         Regex("^(.+?) · 桥接$") to "$1 · ブリッジ",
         Regex("^(.+?) 离线$") to "$1 オフライン",
-        Regex("^(.+?) 位成员$") to "$1 名のメンバー",
         Regex("^(.+?) 正在回复 · 第 (.+?)/(.+?) 轮$") to "$1 が返信中 · 第 $2/$3 ラウンド",
         Regex("^(.+?) 正在回复…$") to "$1 が返信中…",
         Regex("^(.+?) 正在思考…$") to "$1 が思考中…",
@@ -260,6 +259,8 @@ object UiText {
         Regex("^轮数上限须为 (.+?)–(.+?) 轮$") to "ラウンド上限は $1〜$2 ラウンドにしてください",
         Regex("^轮数上限：(.+?) 轮$") to "ラウンド上限：$1 ラウンド",
         Regex("^选择 (.+?)–(.+?) 位成员$") to "$1〜$2 名のメンバーを選択",
+        // Generic fallback; must stay after all specific 位成员 rules above.
+        Regex("^(.+?) 位成员$") to "$1 名のメンバー",
         Regex("^配对失败（HTTP (.+?)）$") to "ペアリングに失敗（HTTP $1）",
         Regex("^目标群聊中已存在同名成员「(.+)」$") to "移動先のグループチャットに同名メンバー「$1」がすでにいます",
         Regex("^@(.+?) 上一轮仍未结束，请停止后重试$") to "@$1 の前のラウンドがまだ終了していません。停止して再試行してください",
@@ -277,7 +278,9 @@ object UiText {
         Regex("^(\\d+) 天前$") to "$1 日前",
     )
 
-    fun tr(zh: String): String {
+    fun tr(zh: String): String = tr(zh, isJapanese)
+
+    internal fun tr(zh: String, isJapanese: Boolean): String {
         if (!isJapanese) return zh
         plain[zh]?.let { return it }
         for ((re, replacement) in rules) {

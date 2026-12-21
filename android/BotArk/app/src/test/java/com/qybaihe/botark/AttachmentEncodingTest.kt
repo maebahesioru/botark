@@ -1,6 +1,7 @@
 package com.qybaihe.botark
 
 import com.qybaihe.botark.model.AttachmentTooLargeException
+import com.qybaihe.botark.model.imageAttachmentName
 import com.qybaihe.botark.model.normalizeAttachmentMime
 import com.qybaihe.botark.model.readBytesCapped
 import com.qybaihe.botark.model.sanitizeAttachmentName
@@ -79,5 +80,20 @@ class AttachmentEncodingTest {
         assertEquals("fallback", sanitizeAttachmentName("   ", "fallback"))
         assertEquals("fallback", sanitizeAttachmentName(null, "fallback"))
         assertEquals(128, sanitizeAttachmentName("x".repeat(300), "fallback").length)
+    }
+
+    @Test
+    fun imageAttachmentNameSanitizesStemAndAppliesEncodedExtension() {
+        assertEquals("vacation.jpg", imageAttachmentName("vacation.heic", "jpg", "photo_1"))
+        assertEquals("evil.jpg", imageAttachmentName("../../evil.png", "jpg", "photo_1"))
+        assertEquals("secret.jpg", imageAttachmentName("..\\..\\secret.webp", "jpg", "photo_1"))
+        assertEquals("ab.png", imageAttachmentName("a\u0000b.png", "png", "photo_1"))
+        assertEquals("photo_1.jpg", imageAttachmentName("../../.", "jpg", "photo_1"))
+        assertEquals("photo_1.jpg", imageAttachmentName("..", "jpg", "photo_1"))
+        assertEquals("photo_1.jpg", imageAttachmentName("   .png", "jpg", "photo_1"))
+        assertEquals("photo_1.jpg", imageAttachmentName(null, "jpg", "photo_1"))
+        val longName = imageAttachmentName("x".repeat(300) + ".webp", "jpg", "photo_1")
+        assertEquals(128, longName.length)
+        assertTrue(longName.endsWith(".jpg"))
     }
 }
