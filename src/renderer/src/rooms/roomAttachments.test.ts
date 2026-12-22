@@ -70,6 +70,15 @@ describe('decodeAttachmentBytes', () => {
     expect(decodeAttachmentBytes(soup)).toEqual({ reason: 'binary' })
   })
 
+  it('rejects BOM-less 16-bit binary that mimics the UTF-16 NUL pattern', () => {
+    // PCM-style uint16 samples 1..90: every odd byte is NUL, so the parity
+    // heuristic reads this as UTF-16LE and it decodes without NUL or
+    // U+FFFD — but the result is C0 control characters, not text.
+    const bytes = new Uint8Array(90 * 2)
+    for (let v = 1; v <= 90; v++) bytes[(v - 1) * 2] = v
+    expect(decodeAttachmentBytes(bytes)).toEqual({ reason: 'binary' })
+  })
+
   it('reports empty and whitespace-only files as empty', () => {
     expect(decodeAttachmentBytes(new Uint8Array(0))).toEqual({ reason: 'empty' })
     expect(decodeAttachmentBytes(new TextEncoder().encode('  \n\t '))).toEqual({ reason: 'empty' })
@@ -86,6 +95,20 @@ describe('truncateAttachmentText', () => {
     expect(out.length).toBeLessThanOrEqual(MAX_ATTACHMENT_TEXT_CHARS)
     expect(out).toContain('[Truncated: 50036 more characters]')
     expect(out.startsWith('a'.repeat(1000))).toBe(true)
+  })
+
+  it('counts omitted characters exactly when truncation drops a split surrogate', () => {
+    // The emoji's high surrogate lands exactly on the keep boundary, so
+    // sliceSafe keeps one character fewer than `keep`; the marker must
+    // count that character as omitted too (it used to under-report by 1).
+    const text = 'a'.repeat(99_965) + '\u{1F600}' + 'b'.repeat(200)
+    const out = truncateAttachmentText(text)
+    expect(out.length).toBeLessThanOrEqual(MAX_ATTACHMENT_TEXT_CHARS)
+    const markerAt = out.indexOf('\n\n[Truncated: ')
+    expect(markerAt).toBeGreaterThan(-1)
+    const kept = out.slice(0, markerAt)
+    const stated = Number(out.slice(markerAt).match(/\[Truncated: (\d+) more characters\]/)![1])
+    expect(stated).toBe(text.length - kept.length)
   })
 
   it('never splits a surrogate pair at the truncation boundary', () => {

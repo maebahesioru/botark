@@ -81,4 +81,42 @@ describe('cleanRoomReplyText', () => {
     expect(elapsed).toBeLessThan(1000)
     expect(cleaned).toBe(input.trim())
   })
+
+  it('does not rescan for a closing group tag whose > is missing (no ReDoS)', () => {
+    // Every opening group re-ran an unbounded indexOf('>') search when the
+    // only closing tag lacked its '>': 248 KB of this took ~3.3 s.
+    const input = '<ElicitationsGroup message="m">'.repeat(8_000) + '</elicitationsgroup'
+    const start = performance.now()
+    const cleaned = cleanRoomReplyText(input)
+    const elapsed = performance.now() - start
+    expect(elapsed).toBeLessThan(1000)
+    // The opening tags are dropped; the unclosed closing tag stays literal.
+    expect(cleaned).toBe('</elicitationsgroup')
+  })
+
+  it('does not let a missing closing > swallow prose across newlines', () => {
+    // The unbounded indexOf('>') used to jump to the '>' in "a > b" and
+    // delete "Afterwards: a >" from the output.
+    const input = '<ElicitationsGroup message="Pick"><Elicitation label="A"/></ElicitationsGroup' +
+      '\n\nAfterwards: a > b and c < d'
+    expect(cleanRoomReplyText(input)).toBe('</ElicitationsGroup\n\nAfterwards: a > b and c < d')
+  })
+
+  it('cleans unmatched backtick runs of every length in linear time (no rescan)', () => {
+    // "`".repeat(r) + "x" for r = 1..K with no blank line: each distinct
+    // run length used to rescan the whole remainder (O(N^1.5); ~2.2 s at
+    // 1.28 MB). No run ever matches, so the text passes through unchanged.
+    let input = ''
+    for (let r = 1; r <= 1_000; r++) input += '`'.repeat(r) + 'x'
+    const start = performance.now()
+    const cleaned = cleanRoomReplyText(input)
+    const elapsed = performance.now() - start
+    expect(elapsed).toBeLessThan(1000)
+    expect(cleaned).toBe(input)
+  })
+
+  it('collapses CRLF blank lines', () => {
+    expect(cleanRoomReplyText('a\r\n\r\n\r\nb')).toBe('a\n\nb')
+    expect(cleanRoomReplyText('a\r\nb')).toBe('a\nb')
+  })
 })

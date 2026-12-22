@@ -47,7 +47,11 @@ export function truncateAttachmentText(text: string): string {
     if (nextKeep === keep) break
     keep = nextKeep
   }
-  return sliceSafe(text, 0, keep) + attachmentTruncationMarker(text.length - keep)
+  const kept = sliceSafe(text, 0, keep)
+  // Count omitted characters from what was actually kept: sliceSafe keeps
+  // one character fewer when `keep` would split a surrogate pair, and the
+  // marker must not under-report the omission.
+  return kept + attachmentTruncationMarker(text.length - kept.length)
 }
 
 /**
@@ -96,7 +100,16 @@ export function decodeAttachmentBytes(bytes: Uint8Array): { text: string } | { r
   // characters; genuine text carries at most a stray one.
   let replacements = 0
   for (let p = 0; p < text.length; p++) {
-    if (text.charCodeAt(p) === 0xfffd) replacements++
+    const code = text.charCodeAt(p)
+    if (code === 0xfffd) { replacements++; continue }
+    // C0/C1 control characters (beyond the whitespace genuine text uses)
+    // mark the decode as binary garbage: BOM-less 16-bit binary such as
+    // PCM samples satisfies the NUL-parity heuristic above and decodes as
+    // UTF-16 without producing NUL or U+FFFD, but is riddled with these.
+    if ((code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0c && code !== 0x0d) ||
+      (code >= 0x7f && code <= 0x9f)) {
+      return { reason: 'binary' }
+    }
   }
   if (replacements > 0 && replacements / text.length > 0.01) return { reason: 'binary' }
   if (!text.trim()) return { reason: 'empty' }

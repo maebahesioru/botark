@@ -889,9 +889,17 @@ async function memberReply(
     // bubble with the same function, so its length always matches the tail of
     // reply.text (the raw tail can be longer once tags/blank lines are stripped,
     // which previously chopped earlier bubbles and leaked raw protocol tags).
-    const tail = incoming.findLast((message) => message.text.trim())?.text
+    // The tail is the last non-empty *cleaned* bubble: a trailing
+    // protocol-only bubble (e.g. a lone <event-ref ... />) is raw-nonblank
+    // but cleans to '', and testing that raw tail with isFinal would miss a
+    // [FINAL] marker on the real last bubble, leaving the round open.
+    let cleanedTail: string | undefined
+    for (let idx = incoming.length - 1; idx >= 0; idx--) {
+      const cleaned = cleanRoomReplyText(incoming[idx]!.text)
+      if (cleaned) { cleanedTail = cleaned; break }
+    }
     const finalBubble = (member.platform === 'grok' || member.platform === 'meta-muse') &&
-      tail && isFinal(tail) && !isFinal(reply.text) ? cleanRoomReplyText(tail) || undefined : undefined
+      cleanedTail && isFinal(cleanedTail) && !isFinal(reply.text) ? cleanedTail : undefined
     const sessionRotated = Boolean(requestedSessionId && finalSessionId && finalSessionId !== requestedSessionId)
     return { ...reply, finalBubble, sessionId: finalSessionId, hermesSessionKey, sessionRotated }
   }

@@ -650,11 +650,25 @@ export function cleanRoomReplyText(raw: string): string {
       pendingNewlines = 0
     }
   }
+  // Set when the previously emitted character was '\r': a following '\n' is
+  // the second half of the same CRLF newline, not another line break.
+  // Tracked across calls so a CRLF split between two chunks counts once
+  // (without it, CRLF blank lines never collapse).
+  let lastWasCR = false
   const emitProse = (s: string) => {
     for (let k = 0; k < s.length; k++) {
       const ch = s[k]!
-      if (ch === '\n') pendingNewlines++
-      else { flushNewlines(); out += ch }
+      if (ch === '\r') {
+        pendingNewlines++
+        lastWasCR = true
+      } else if (ch === '\n') {
+        if (!lastWasCR) pendingNewlines++
+        lastWasCR = false
+      } else {
+        lastWasCR = false
+        flushNewlines()
+        out += ch
+      }
     }
   }
   const emitCode = (s: string) => {
@@ -675,6 +689,28 @@ export function cleanRoomReplyText(raw: string): string {
     while (i + run < n && raw[i + run] === ch) run++
     return run
   }
+  // Position of the blank line that ends the paragraph containing `from`
+  // (or the end of the text when there is none). A blank line here is a
+  // '\n' followed only by spaces/tabs/'\r' and then another '\n' or the end
+  // of the text — the same stop condition the inline-span search uses.
+  const paragraphEnd = (from: number): number => {
+    let j = from
+    while (j < n) {
+      if (raw[j] === '\n') {
+        let k = j + 1
+        while (k < n && (raw[k] === ' ' || raw[k] === '\t' || raw[k] === '\r')) k++
+        if (k >= n || raw[k] === '\n') return j
+      }
+      j++
+    }
+    return n
+  }
+  // Backtick runs of the paragraph currently being scanned, indexed by run
+  // length (values are sorted run-start positions). Built lazily by the
+  // first inline-span search in a paragraph and reused until the scan moves
+  // past that paragraph's end.
+  let spanParaEnd = -1
+  let spanRuns: Map<number, number[]> | null = null
 
   let i = 0
   while (i < n) {
@@ -724,21 +760,37 @@ export function cleanRoomReplyText(raw: string): string {
 
     if (ch === '`') {
       const run = runLength(i, '`')
-      // Inline code span: find the next run of exactly `run` backticks before
-      // a blank line (bounding the search keeps the scan linear).
+      // Inline code span: the closing run is the next run of exactly `run`
+      // backticks before a blank line. The paragraph's runs are indexed
+      // once and reused by every later search in that paragraph — a fresh
+      // rescan per run is O(N^1.5) on text like "`".repeat(r) + "x" for
+      // r = 1..K with no blank line, where every distinct run length fails
+      // its search over the whole remainder.
+      if (spanRuns === null || i >= spanParaEnd) {
+        spanParaEnd = paragraphEnd(i)
+        spanRuns = new Map()
+        let p = i
+        while (p < spanParaEnd) {
+          if (raw[p] === '`') {
+            const len = runLength(p, '`')
+            const starts = spanRuns.get(len)
+            if (starts) starts.push(p)
+            else spanRuns.set(len, [p])
+            p += len
+          } else p++
+        }
+      }
       let close = -1
-      let j = i + run
-      while (j < n) {
-        if (raw[j] === '`') {
-          const r = runLength(j, '`')
-          if (r === run) { close = j; break }
-          j += r
-        } else if (raw[j] === '\n') {
-          let k = j + 1
-          while (k < n && (raw[k] === ' ' || raw[k] === '\t' || raw[k] === '\r')) k++
-          if (k >= n || raw[k] === '\n') break
-          j++
-        } else j++
+      const starts = spanRuns.get(run)
+      if (starts) {
+        let lo = 0
+        let hi = starts.length
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1
+          if (starts[mid]! <= i) lo = mid + 1
+          else hi = mid
+        }
+        if (lo < starts.length) close = starts[lo]!
       }
       if (close !== -1) {
         emitCode(raw.slice(i, close + run))
@@ -772,28 +824,44 @@ export function cleanRoomReplyText(raw: string): string {
             const valStart = msgStart === -1 ? -1 : msgStart + 'message="'.length
             const valEnd = valStart === -1 ? -1 : tagText.indexOf('"', valStart)
             if (valEnd !== -1) {
-              const closeIdx = indexOfAsciiCI(raw, ELICITATIONS_CLOSE_TAG, k + 1)
-              if (closeIdx === -1) {
-                groupCloseMissing = true
-              } else {
-                const closeGt = raw.indexOf('>', closeIdx)
-                if (closeGt !== -1) {
-                  const body = raw.slice(k + 1, closeIdx)
-                  const labels: string[] = []
-                  let lp = 0
-                  for (;;) {
-                    const li = indexOfAsciiCI(body, 'label="', lp)
-                    if (li === -1) break
-                    const lvStart = li + 'label="'.length
-                    const lvEnd = body.indexOf('"', lvStart)
-                    if (lvEnd === -1) break
-                    labels.push(`- ${body.slice(lvStart, lvEnd)}`)
-                    lp = lvEnd + 1
-                  }
-                  emitProse(`\n${tagText.slice(valStart, valEnd)}${labels.length ? '\n' + labels.join('\n') : ''}\n`)
-                  i = closeGt + 1
-                  continue
+              // The closing tag obeys the same bound as opening tags: the
+              // name must end at a boundary and its '>' must appear before
+              // any '<' or newline. (An unbounded indexOf('>') jumped
+              // across newlines and deleted prose, and a missing '>' left
+              // groupCloseMissing unset so every later group re-ran the
+              // search — quadratic during streaming.) Candidates failing
+              // the bound are skipped; reaching the end without a valid
+              // closing tag sets groupCloseMissing, since no later group
+              // can close either.
+              let closeGt = -1
+              let bodyEnd = -1
+              let searchFrom = k + 1
+              while (!groupCloseMissing) {
+                const closeIdx = indexOfAsciiCI(raw, ELICITATIONS_CLOSE_TAG, searchFrom)
+                if (closeIdx === -1) { groupCloseMissing = true; break }
+                const afterName = closeIdx + ELICITATIONS_CLOSE_TAG.length
+                if (afterName < n && isTagNameChar(raw[afterName]!)) { searchFrom = afterName; continue }
+                let g = afterName
+                while (g < n && raw[g] !== '>' && raw[g] !== '<' && raw[g] !== '\n') g++
+                if (g < n && raw[g] === '>') { closeGt = g; bodyEnd = closeIdx; break }
+                searchFrom = afterName
+              }
+              if (closeGt !== -1) {
+                const body = raw.slice(k + 1, bodyEnd)
+                const labels: string[] = []
+                let lp = 0
+                for (;;) {
+                  const li = indexOfAsciiCI(body, 'label="', lp)
+                  if (li === -1) break
+                  const lvStart = li + 'label="'.length
+                  const lvEnd = body.indexOf('"', lvStart)
+                  if (lvEnd === -1) break
+                  labels.push(`- ${body.slice(lvStart, lvEnd)}`)
+                  lp = lvEnd + 1
                 }
+                emitProse(`\n${tagText.slice(valStart, valEnd)}${labels.length ? '\n' + labels.join('\n') : ''}\n`)
+                i = closeGt + 1
+                continue
               }
             }
           }

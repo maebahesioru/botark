@@ -388,4 +388,35 @@ describe('Collaboration room Muse completion and live preview (#237)', () => {
     })
     expect(posts[0]!.text).not.toContain('<event-ref')
   })
+
+  it('honors [FINAL] when a protocol-only bubble trails the final bubble', async () => {
+    const { room } = setupMuseRoom({
+      museSend: async (msg, emit) => {
+        msg.onAccepted?.()
+        emit({
+          type: 'message',
+          message: { id: 'muse_bubble_1', conversationId: msg.conversationId, accountId: msg.accountId, sessionId: 'sess_muse', text: 'Checking the file now', createdAt: 1 }
+        })
+        emit({
+          type: 'message',
+          message: { id: 'muse_bubble_2', conversationId: msg.conversationId, accountId: msg.accountId, sessionId: 'sess_muse', text: '[FINAL]\nAll done.', createdAt: 2 }
+        })
+        emit({
+          type: 'message',
+          message: { id: 'muse_bubble_3', conversationId: msg.conversationId, accountId: msg.accountId, sessionId: 'sess_muse', text: '<event-ref task_id="t1" event_id="e1" />', createdAt: 3 }
+        })
+      }
+    })
+
+    await submitBrief(room.id, '@Muse check the file')
+    const posts = useRooms.getState().rooms[0]!.messages.filter((m) => m.authorBotId === 'bot_muse')
+    expect(posts).toHaveLength(1)
+    // The trailing bubble is raw-nonblank but cleans to '', so the raw tail
+    // must not hide the [FINAL] marker on the real last bubble.
+    expect(posts[0]).toMatchObject({
+      text: '[FINAL]\n\nChecking the file now\n\nAll done.',
+      final: true
+    })
+    expect(posts[0]!.text).not.toContain('<event-ref')
+  })
 })
