@@ -601,6 +601,223 @@ export function stripFinalPrefix(text: string): string {
   return text.replace(/^\s*\[FINAL\]\s*/i, '')
 }
 
+const PROTOCOL_TAG_NAMES = new Set(['event-ref', 'elicitation', 'elicitationsgroup'])
+const ELICITATIONS_CLOSE_TAG = '</elicitationsgroup'
+
+function isTagNameChar(ch: string): boolean {
+  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch === '-'
+}
+
+/** Case-insensitive search for a lowercase ASCII needle; -1 when absent. */
+function indexOfAsciiCI(text: string, needle: string, from: number): number {
+  const lastStart = text.length - needle.length
+  for (let i = Math.max(0, from); i <= lastStart; i++) {
+    let match = true
+    for (let j = 0; j < needle.length; j++) {
+      let code = text.charCodeAt(i + j)
+      if (code >= 65 && code <= 90) code += 32
+      if (code !== needle.charCodeAt(j)) { match = false; break }
+    }
+    if (match) return i
+  }
+  return -1
+}
+
+/**
+ * Cleans one room reply bubble for display: strips protocol-only tags
+ * (<event-ref>, <Elicitation>, <ElicitationsGroup>) and collapses runs of 3+
+ * newlines to one blank line. Fenced code blocks and inline code spans are
+ * copied verbatim — tag-like text and blank lines inside code are content,
+ * not protocol.
+ *
+ * Implemented as a single linear scan. A tag only counts when its closing '>'
+ * appears before any '<' or newline, so an unclosed streamed tag can never
+ * trigger the quadratic backtracking the previous regex implementation
+ * suffered from (it re-ran over the full accumulated buffer on every stream
+ * delta and froze the renderer on large unclosed tags).
+ */
+export function cleanRoomReplyText(raw: string): string {
+  const n = raw.length
+  let out = ''
+  let pendingNewlines = 0
+  // One failed search for a closing </ElicitationsGroup proves every later
+  // search would fail too, so it is never repeated.
+  let groupCloseMissing = false
+
+  const flushNewlines = () => {
+    if (pendingNewlines > 0) {
+      out += pendingNewlines >= 2 ? '\n\n' : '\n'
+      pendingNewlines = 0
+    }
+  }
+  const emitProse = (s: string) => {
+    for (let k = 0; k < s.length; k++) {
+      const ch = s[k]!
+      if (ch === '\n') pendingNewlines++
+      else { flushNewlines(); out += ch }
+    }
+  }
+  const emitCode = (s: string) => {
+    flushNewlines()
+    out += s
+  }
+  const atLineStart = (i: number): boolean => {
+    for (let j = i - 1; j >= 0; j--) {
+      const ch = raw[j]!
+      if (ch === '\n') return true
+      if (ch !== ' ' && ch !== '\t' && ch !== '\r') return false
+    }
+    return true
+  }
+  // Length of the run of `ch` starting at `i`.
+  const runLength = (i: number, ch: string): number => {
+    let run = 0
+    while (i + run < n && raw[i + run] === ch) run++
+    return run
+  }
+
+  let i = 0
+  while (i < n) {
+    const ch = raw[i]!
+
+    if ((ch === '`' || ch === '~') && atLineStart(i)) {
+      const run = runLength(i, ch)
+      if (run >= 3) {
+        // A backtick run closed again on the same line (```code```) is an
+        // inline span, not a fence opening.
+        let sameLineClose = false
+        if (ch === '`') {
+          const lineEnd = raw.indexOf('\n', i)
+          const rest = lineEnd === -1 ? raw.slice(i + run) : raw.slice(i + run, lineEnd)
+          for (let q = 0; q < rest.length; q++) {
+            if (rest[q] !== '`') continue
+            let r = 0
+            while (q + r < rest.length && rest[q + r] === '`') r++
+            if (r === run) { sameLineClose = true; break }
+            q += r - 1
+          }
+        }
+        if (!sameLineClose) {
+          // Fenced block: copy verbatim through the closing fence line, or to
+          // the end of the text when the fence is never closed.
+          let end = n
+          let p = raw.indexOf('\n', i)
+          p = p === -1 ? n : p + 1
+          while (p < n) {
+            const nl = raw.indexOf('\n', p)
+            const lineEnd = nl === -1 ? n : nl
+            let q = p
+            while (q < lineEnd && (raw[q] === ' ' || raw[q] === '\t')) q++
+            let r = 0
+            while (q + r < lineEnd && raw[q + r] === ch) r++
+            const restBlank = raw.slice(q + r, lineEnd).trim() === ''
+            if (r >= run && restBlank) { end = lineEnd; break }
+            if (nl === -1) break
+            p = nl + 1
+          }
+          emitCode(raw.slice(i, end))
+          i = end
+          continue
+        }
+      }
+    }
+
+    if (ch === '`') {
+      const run = runLength(i, '`')
+      // Inline code span: find the next run of exactly `run` backticks before
+      // a blank line (bounding the search keeps the scan linear).
+      let close = -1
+      let j = i + run
+      while (j < n) {
+        if (raw[j] === '`') {
+          const r = runLength(j, '`')
+          if (r === run) { close = j; break }
+          j += r
+        } else if (raw[j] === '\n') {
+          let k = j + 1
+          while (k < n && (raw[k] === ' ' || raw[k] === '\t' || raw[k] === '\r')) k++
+          if (k >= n || raw[k] === '\n') break
+          j++
+        } else j++
+      }
+      if (close !== -1) {
+        emitCode(raw.slice(i, close + run))
+        i = close + run
+      } else {
+        emitProse(raw.slice(i, i + run))
+        i += run
+      }
+      continue
+    }
+
+    if (ch === '<') {
+      let j = i + 1
+      let closingTag = false
+      if (raw[j] === '/') { closingTag = true; j++ }
+      const nameStart = j
+      while (j < n && isTagNameChar(raw[j]!)) j++
+      const name = raw.slice(nameStart, j).toLowerCase()
+      const boundary = j >= n || raw[j] === '>' || raw[j] === '/' || raw[j] === ' ' ||
+        raw[j] === '\t' || raw[j] === '\r' || raw[j] === '\n'
+      if (PROTOCOL_TAG_NAMES.has(name) && boundary) {
+        // The tag must end at the first '>' before any '<' or newline;
+        // otherwise it is unclosed streamed text, kept literally.
+        let k = j
+        while (k < n && raw[k] !== '>' && raw[k] !== '<' && raw[k] !== '\n') k++
+        if (k < n && raw[k] === '>') {
+          const tagText = raw.slice(i, k + 1)
+          const selfClosing = raw[k - 1] === '/'
+          if (name === 'elicitationsgroup' && !closingTag && !selfClosing && !groupCloseMissing) {
+            const msgStart = indexOfAsciiCI(tagText, 'message="', 0)
+            const valStart = msgStart === -1 ? -1 : msgStart + 'message="'.length
+            const valEnd = valStart === -1 ? -1 : tagText.indexOf('"', valStart)
+            if (valEnd !== -1) {
+              const closeIdx = indexOfAsciiCI(raw, ELICITATIONS_CLOSE_TAG, k + 1)
+              if (closeIdx === -1) {
+                groupCloseMissing = true
+              } else {
+                const closeGt = raw.indexOf('>', closeIdx)
+                if (closeGt !== -1) {
+                  const body = raw.slice(k + 1, closeIdx)
+                  const labels: string[] = []
+                  let lp = 0
+                  for (;;) {
+                    const li = indexOfAsciiCI(body, 'label="', lp)
+                    if (li === -1) break
+                    const lvStart = li + 'label="'.length
+                    const lvEnd = body.indexOf('"', lvStart)
+                    if (lvEnd === -1) break
+                    labels.push(`- ${body.slice(lvStart, lvEnd)}`)
+                    lp = lvEnd + 1
+                  }
+                  emitProse(`\n${tagText.slice(valStart, valEnd)}${labels.length ? '\n' + labels.join('\n') : ''}\n`)
+                  i = closeGt + 1
+                  continue
+                }
+              }
+            }
+          }
+          // event-ref / Elicitation / stray ElicitationsGroup tags — and a
+          // group whose message or closing tag is unusable — drop just the tag.
+          i = k + 1
+          continue
+        }
+      }
+      emitProse('<')
+      i++
+      continue
+    }
+
+    // Plain prose: copy up to the next special character.
+    let j = i + 1
+    while (j < n && raw[j] !== '<' && raw[j] !== '`' && raw[j] !== '~') j++
+    emitProse(raw.slice(i, j))
+    i = j
+  }
+  flushNewlines()
+  return out.trim()
+}
+
 export function roomMarkdown(room: CollabRoom, finalId = room.finalId): string {
   const final = room.messages.find((m) => m.id === finalId)
   return final

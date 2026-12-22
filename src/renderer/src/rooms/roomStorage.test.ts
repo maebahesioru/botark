@@ -292,6 +292,30 @@ describe('createShardedRoomStorage', () => {
     expect(compacted.at(-1)?.text).toMatch(/^\[Message body omitted/)
   })
 
+  it('compacts message references so large attachments cannot wipe the whole transcript', () => {
+    const store = makeStorage(Infinity, 30_000)
+    const persistence = createShardedRoomStorage({ name: KEY, backing: () => store, debounceMs: 0 })
+    const state = makeState()
+    const bigRef = { label: 'big.txt', text: 'r'.repeat(100_000) }
+    state.rooms[0] = room('room-a', [
+      post('b1', 'brief one', { references: Array.from({ length: 12 }, () => ({ ...bigRef })) }),
+      post('b2', 'brief two', { references: Array.from({ length: 12 }, () => ({ ...bigRef })) })
+    ])
+    persistence.storage.setItem(KEY, { state, version: 0 })
+
+    const restored = readState(persistence)!.state.rooms
+    const compacted = restored.find((r) => r.id === 'room-a')!.messages
+    // Before references were compacted, 2 x 12 x 100K refs exceeded every
+    // tier's byte budget and the shard fell through to the count: 0 tier.
+    expect(compacted).toHaveLength(2)
+    for (const message of compacted) {
+      for (const ref of message.references ?? []) {
+        expect(ref.text).toMatch(/^\[Message body omitted/)
+        expect(ref.text.length).toBeLessThan(100_000)
+      }
+    }
+  })
+
   it('rebases member.cursor and memory.coveredCount when shard compaction front-trims messages', () => {
     const store = makeStorage(Infinity, 90_000)
     const persistence = createShardedRoomStorage({ name: KEY, backing: () => store, debounceMs: 0 })

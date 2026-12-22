@@ -97,7 +97,7 @@ const URL_RE = /\bhttps?:\/\/[^\s<>"'`()\[\]，。！？；、：]+/giu
 const MEDIA_SCHEME_RE = /\b(?:grokatt|grokstore|grokdoc|muse-file):\/\/[^\s<>"'`()\[\]，。！？；、：]+/giu
 const BACKTICK_SPAN_RE = /(?<!`)`([^`\r\n]{2,180})`(?!`)/g
 const BARE_PATH_RE = /(?:^|(?<=[\s(（「『"'>]))((?:[A-Za-z]:[\\/]|\.{0,2}\/)?(?:[\w.@~-]+[\\/])+[\w.@~-]+(?:\.\w+)?(?::\d+(?:-\d+)?)?|[\w.@~-]+\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts|json|md|mdx|yml|yaml|toml|css|scss|html|py|rs|go|java|kt|swift|c|h|cpp|hpp|cs|rb|sh|sql|pdf|png|jpg|jpeg|webp|svg)(?::\d+(?:-\d+)?)?)(?=$|[\s)）」』"`,，。.:：;；])/gu
-const FILE_EXT_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts|json|md|mdx|yml|yaml|toml|css|scss|html|py|rs|go|java|kt|swift|c|h|cpp|hpp|cs|rb|sh|sql|pdf|png|jpg|jpeg|webp|svg|txt|lock)(?::\d+(?:-\d+)?)?$/i
+const FILE_EXT_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts|json|md|mdx|yml|yaml|toml|css|scss|html|xml|csv|tsv|log|py|rs|go|java|kt|swift|c|h|cpp|hpp|cs|rb|sh|sql|pdf|png|jpg|jpeg|webp|svg|txt|lock)(?::\d+(?:-\d+)?)?$/i
 const UNSAFE_SCHEME_RE = /^(?:data|javascript|file|blob):/i
 const WORKSPACE_ANCHORS = new Set(['src', 'docs', 'tests', 'scripts', 'ios', 'android', 'site', 'build', 'packages', 'apps'])
 

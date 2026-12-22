@@ -337,4 +337,55 @@ describe('Collaboration room Muse completion and live preview (#237)', () => {
     expect(harkSend).not.toHaveBeenCalled()
     expect(finalRoom.messages.filter((m) => m.authorBotId === 'bot_hark')).toEqual([])
   })
+
+  it('slices the [FINAL] bubble by its cleaned length so earlier bubbles survive intact', async () => {
+    const { room } = setupMuseRoom({
+      museSend: async (msg, emit) => {
+        msg.onAccepted?.()
+        emit({
+          type: 'message',
+          message: { id: 'muse_bubble_1', conversationId: msg.conversationId, accountId: msg.accountId, sessionId: 'sess_muse', text: 'Checking the file now', createdAt: 1 }
+        })
+        emit({
+          type: 'message',
+          message: { id: 'muse_bubble_2', conversationId: msg.conversationId, accountId: msg.accountId, sessionId: 'sess_muse', text: '[FINAL]\nAll done.   \n', createdAt: 2 }
+        })
+      }
+    })
+
+    await submitBrief(room.id, '@Muse check the file')
+    const posts = useRooms.getState().rooms[0]!.messages.filter((m) => m.authorBotId === 'bot_muse')
+    expect(posts).toHaveLength(1)
+    // The raw tail bubble is longer than its cleaned form (trailing spaces);
+    // slicing by the raw length used to chop "now" down to "n".
+    expect(posts[0]).toMatchObject({
+      text: '[FINAL]\n\nChecking the file now\n\nAll done.',
+      final: true
+    })
+  })
+
+  it('keeps earlier bubbles and never leaks raw protocol tags from a salvaged [FINAL] bubble', async () => {
+    const { room } = setupMuseRoom({
+      museSend: async (msg, emit) => {
+        msg.onAccepted?.()
+        emit({
+          type: 'message',
+          message: { id: 'muse_bubble_1', conversationId: msg.conversationId, accountId: msg.accountId, sessionId: 'sess_muse', text: 'Short preface', createdAt: 1 }
+        })
+        emit({
+          type: 'message',
+          message: { id: 'muse_bubble_2', conversationId: msg.conversationId, accountId: msg.accountId, sessionId: 'sess_muse', text: '[FINAL]\nAnswer<event-ref task_id="t1" event_id="e1" />', createdAt: 2 }
+        })
+      }
+    })
+
+    await submitBrief(room.id, '@Muse answer')
+    const posts = useRooms.getState().rooms[0]!.messages.filter((m) => m.authorBotId === 'bot_muse')
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).toMatchObject({
+      text: '[FINAL]\n\nShort preface\n\nAnswer',
+      final: true
+    })
+    expect(posts[0]!.text).not.toContain('<event-ref')
+  })
 })

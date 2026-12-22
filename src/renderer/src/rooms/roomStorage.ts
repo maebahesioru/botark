@@ -88,6 +88,13 @@ function compactRoomMessage(message: RoomMessage, limit: CompactionLimit): RoomM
   return {
     ...message,
     text: rawText.length > limit.text ? `${OMITTED_BODY}\n${rawText.slice(0, limit.text)}` : rawText,
+    // References count toward the shard budget too: a brief can carry up to
+    // 12 x 100K chars of attachments, which otherwise blew past every tier's
+    // byte budget and dropped the whole transcript to the count: 0 tier.
+    references: message.references?.map((ref) => ({
+      ...ref,
+      text: ref.text.length > limit.text ? `${OMITTED_BODY}\n${ref.text.slice(0, limit.text)}` : ref.text
+    })),
     media: message.media?.filter((part) => !/^data:/i.test(part.path))
   }
 }
